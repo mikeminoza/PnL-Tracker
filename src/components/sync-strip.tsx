@@ -1,14 +1,17 @@
+import { useUpdates } from 'expo-updates';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useTrades } from '@/lib/store';
 import { Space, alpha, usePalette } from '@/lib/theme';
+import { restartIntoUpdate, updatesActive } from '@/lib/updates';
 
 import { Txt } from './ui';
 
 /**
- * One line above the tab bar, shown only when something needs saying: changes
- * waiting to upload (and why), or a change the server refused.
+ * One line above the tab bar, shown only when something needs saying: a change
+ * the server refused, changes waiting to upload (and why), or a new version of
+ * the app that has downloaded and needs a restart. Sync comes first.
  */
 export function SyncStrip() {
   const p = usePalette();
@@ -16,6 +19,7 @@ export function SyncStrip() {
   const syncState = useTrades((s) => s.syncState);
   const syncMessage = useTrades((s) => s.syncMessage);
   const rejected = useTrades((s) => s.rejected);
+  const { isUpdatePending, isRestarting } = useUpdates();
 
   if (rejected.length > 0) {
     const last = rejected[rejected.length - 1];
@@ -29,7 +33,17 @@ export function SyncStrip() {
     );
   }
 
-  if (pending === 0) return null;
+  if (pending === 0) {
+    if (!updatesActive || !isUpdatePending || isRestarting) return null;
+    return (
+      <Strip color={p.accent}>
+        <Txt variant="small" color={p.ink} style={styles.flex} accessibilityLiveRegion="polite">
+          A new version of PnL Tracker is ready.
+        </Txt>
+        <Action label="Restart" onPress={() => restartIntoUpdate(p.paper)} />
+      </Strip>
+    );
+  }
 
   const changes = `${pending} ${pending === 1 ? 'change' : 'changes'}`;
   let text: string;

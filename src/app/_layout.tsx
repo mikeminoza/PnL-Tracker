@@ -14,6 +14,7 @@ import { configureNotifications } from '@/lib/notify';
 import { useTrades } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useIsDark, usePalette } from '@/lib/theme';
+import { startUpdateWatcher } from '@/lib/updates';
 
 SplashScreen.preventAutoHideAsync();
 configureNotifications();
@@ -37,6 +38,7 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => startLockWatcher(), []);
+  useEffect(() => startUpdateWatcher(), []);
 
   const ready = (fontsLoaded || !!fontError) && hydrated && lockReady && authReady;
 
