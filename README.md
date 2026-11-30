@@ -1,56 +1,228 @@
-# Welcome to your Expo app 👋
+# PnL Tracker
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A mobile trading journal: log closed trades and see your profit and loss by period, by day, by setup and in R.
+Built with Expo (SDK 58), React Native and Expo Router, with Supabase for accounts and storage. Runs on iOS, Android
+and the web.
 
-## Get started
+## Features
 
-1. Install dependencies
+- **Accounts**: email and password, or continue with Google. Password reset by email, and "Change password" in the
+  Account tab.
+- **Log a trade**: symbol, long or short, quantity, multiplier, entry, exit, **stop loss**, fees, close date,
+  **setup tags**, **mistake tags** and a note. Net P&L and R update live as you type.
+- **Works offline**: every change saves on the phone instantly and uploads in order when the connection returns. A
+  strip above the tabs shows anything still waiting, and anything the server refused.
+- **Overview**:
+  - A **Today** card showing today's P&L on a track from your daily loss limit to your daily goal.
+  - Net P&L for 7D / 30D / 90D / YTD / all time, with an equity curve.
+  - Win rate, profit factor, **average R**, **expectancy**, average win and loss, and best and worst day.
+  - A **breakdown** by symbol, setup, mistake, weekday or long vs short.
+- **Calendar**: a month grid shaded green or red by daily P&L, the trades for any day, weekly totals, and a **daily
+  journal** (a pre-market plan and an end-of-day review). Days with notes get a dot.
+- **Trades**: every trade grouped by day, with R and tags, filterable by symbol, tag or note.
+- **CSV import**: works with any broker's export. Columns are matched by name and you can correct them. US and
+  European dates and `$1,234.50`-style numbers are understood. Rows that match trades you already have are skipped, and
+  rows that can't be read are listed with their line number.
+- **MetaTrader 5**: an Expert Advisor sends closed positions automatically (MT5 desktop only), or import MT5's history
+  report (HTML or Excel). MT5 trades use the broker's own profit + commission + swap, and are never stored twice. See
+  [MetaTrader 5](#metatrader-5) below.
+- **Daily goal and loss limit**: set them in Account. On the phone, a notification fires the moment a saved trade
+  takes today past either line, once per day each.
+- **Face ID / fingerprint lock** (phone only, per device): asks when the app opens or returns after 30 seconds away.
+  The phone's passcode works as a fallback.
+- **Dark theme**: near-black layers, mint green for gains and actions, coral for losses, Inter with tabular figures,
+  pill controls and a floating tab bar.
+- **Motion**:
+  - Headline figures count up, and the equity curve draws itself in when the range changes.
+  - Press and drag the chart to scrub through each day's total.
+  - Breakdown and today bars grow into place, the segmented thumb slides, and buttons ease in when pressed.
+  - All of it is skipped when the device's Reduce Motion setting is on.
 
-   ```bash
-   npm install
-   ```
+## How the numbers work
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```
+gross = (exit − entry) × quantity × multiplier      (sign flipped for shorts)
+net   = gross − fees
+risk  = |entry − stop| × quantity × multiplier
+R     = net ÷ risk
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+- **Multiplier**: `1` for shares and crypto, `100` for US equity options, and the point value for futures (`50` for ES,
+  `2` for MNQ).
+- **MT5 trades** skip the formula. Net P&L is the broker's own profit + commission + swap, because forex P&L can't be
+  converted to the account currency from prices alone. Their R uses price distance: (exit − entry) ÷ |entry − stop|.
+- **Win rate** leaves break-even trades out.
+- **Profit factor** is gross profit ÷ gross loss.
+- **Expectancy** is the average net per trade.
+- **Average R** only counts trades that have a stop.
+- A trade with two setup tags counts under both in the setup breakdown.
 
-### Other setup steps
+## How data is stored and synced
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Supabase (Postgres) holds the data, with row level security so each user can only reach their own rows. The tables
+are `trades`, `journal_entries`, `user_settings` and `sync_keys` (for the MT5 EA).
 
-## Learn more
+The app keeps a copy on the device, plus an **outbox** of changes not yet confirmed by the server (`src/lib/store.ts`):
 
-To learn more about developing your project with Expo, look at the following resources:
+- Every change applies to the copy immediately and joins the outbox.
+- The outbox uploads in order: right away, when the connection returns, when the app comes back to the foreground,
+  and every 30 seconds while something is waiting. Uploads are upserts by id, so retrying is harmless.
+- A full download only happens once the outbox is empty. Anything changed during a download is laid back on top, so
+  offline edits are never overwritten by an older server copy.
+- If the server refuses a change (for example a value it doesn't accept), that change is dropped from the outbox and
+  shown in the strip. Missing tables or columns are treated as "try again later", so nothing is lost before a
+  migration has been run.
+- Signing out clears the device copy. If changes haven't uploaded yet, the app asks first.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Set up Supabase
 
-## Join the community
+1. Create a free project at [supabase.com](https://supabase.com).
+2. In **SQL Editor**, run each file in `supabase/migrations/` **in order**:
+   1. `20261130000000_create_trades.sql`: trades, security rules, account deletion
+   2. `20261201000000_risk_tags_journal_limits.sql`: stop price and tags, journal, daily limits
+   3. `20261202000000_mt5_sync.sql`: MT5 fields, the one-row-per-position duplicate guard, sync keys, and the
+      `mt5_ingest` function the EA calls
+3. Copy `.env.example` to `.env.local` and fill in the project URL and **publishable key** from **Connect**. Never
+   put the secret key in the app.
+4. Under **Authentication > URL Configuration**:
+   - Set **Site URL** to `http://localhost:8081` while developing.
+   - Add these **Redirect URLs**: `http://localhost:8081/**`, `exp://**` and `pnltracker://**`.
 
-Join our community of developers creating universal apps.
+   If a link's redirect isn't on that list, Supabase sends the user to the Site URL instead.
+5. Email confirmation is on by default. To skip it while testing, turn off **Confirm email** under
+   **Authentication > Sign In / Providers > Email**.
+6. Supabase's built-in email sender only sends a few emails per hour, and only to members of your Supabase
+   organization. Add your own SMTP provider under **Authentication > Emails > SMTP Settings** before real users need
+   confirmation and reset emails.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+### Google sign-in
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), open **Google Auth Platform**:
+   - Set up the consent screen with Audience **External**.
+   - Add your Google account as a test user while the app is in Testing mode.
+2. Create an OAuth client of type **Web application** with the redirect URI
+   `https://<your-project-ref>.supabase.co/auth/v1/callback`.
+3. In Supabase, open **Authentication > Sign In / Providers > Google**, turn on **Enable Sign in with Google**, paste the
+   client ID and secret, and save.
+
+Google sign-in opens in the browser and returns through the redirect URLs above, so it works in Expo Go.
+
+## MetaTrader 5
+
+Everything is in the app under **Account › Connect MetaTrader 5**.
+
+### Automatic: the Expert Advisor (MT5 desktop only)
+
+The EA runs in **MetaTrader 5 for desktop** (Windows, or Mac with MetaQuotes' installer) or on a **MetaQuotes VPS**.
+The MT5 phone apps can't run Expert Advisors. Trades placed from the phone still come through, as long as a desktop or
+VPS terminal with the EA is logged in to the same account.
+
+1. In the app, create a **sync key** and press **Download the EA**. `PnLTrackerSync.mq5` comes with your project
+   address and key filled in, so keep it private.
+2. In MT5: **File › Open Data Folder › MQL5 › Experts**, put the file there, press **F4** (MetaEditor), open it and press
+   **F7** (Compile).
+3. **Tools › Options › Expert Advisors**: tick **Allow WebRequest for listed URL** and add your Supabase project URL.
+4. Drag **PnLTrackerSync** onto any chart. The Experts tab shows "PnL Tracker: added N closed position(s)".
+
+What the EA does:
+
+- **Timing:** every 30 seconds it sends positions closed since its last successful sync. The first run sends the last
+  365 days (`HistoryDays` input).
+- **Partial closes:** positions that are still open wait until they're fully closed.
+- **How each trade is built:** deals are added up into one trade, with a volume-weighted entry and exit, the opening
+  deal's stop loss, and profit + commission + swap + fee.
+- **Safety:** it **never places, changes or closes trades**.
+
+It calls the `mt5_ingest` database function with the project's publishable key and the sync key. The function looks
+the key up by its SHA-256 hash (the plain key is never stored) and adds the trades to that key's owner. Keys can be
+revoked in the app.
+
+### Manual: import an MT5 report
+
+In MT5 desktop, open **History**, right-click, choose **Report** and save it as **HTML** or **Excel**. Then use
+**Import** in the app. The account number is read from the report header, and each row of the Positions table becomes
+a trade.
+
+### No duplicates
+
+Every MT5 trade is identified by `mt5:<account>:<position>`, and `trades` has a unique constraint on
+`(user_id, external_id)`. So:
+
+- The EA can resend history as often as it likes, and anything already there is skipped.
+- Importing the same report twice, or a report covering positions the EA already sent (or the other way round), adds
+  nothing new.
+- The import screen refreshes from the server first and shows how many rows are already in the account before you
+  import.
+
+Editing an MT5 trade in the app only changes its stop, tags and note. Prices, volume and P&L stay as the broker
+reported them.
+
+## Run it
+
+```bash
+npm install
+npx expo start
+```
+
+- **On your phone**: install **Expo Go** (it has to support SDK 58) and scan the QR code.
+- **In a browser**: press `w`, or open http://localhost:8081.
+- **Android emulator / iOS simulator**: press `a` or `i`.
+
+Restart `npx expo start` after changing `.env.local`. Without Supabase values the app shows setup steps instead of
+the sign-in screen.
+
+**Expo Go limits:**
+- Face ID needs a development build to show the app's own permission text. In Expo Go it uses Expo Go's.
+- Local notifications work in Expo Go.
+- For store builds, use EAS: `npx eas-cli@latest build`.
+
+Checks:
+
+```bash
+npm run typecheck
+npx expo lint
+npx expo-doctor
+```
+
+## Project layout
+
+```
+src/
+  app/                       Expo Router screens
+    _layout.tsx              root stack: fonts, splash, theme, signed-in / signed-out routing, lock screen
+    sign-in.tsx              email + password and Google sign-in
+    forgot-password.tsx      request a password reset email
+    reset-password.tsx       set a new password (reset link, or "Change password")
+    auth-callback.tsx        landing route for links back from Supabase on native
+    (tabs)/_layout.tsx       bottom tabs; keeps the device and Supabase in sync
+    (tabs)/index.tsx         Overview: today card, stats, equity curve, breakdowns
+    (tabs)/calendar.tsx      Calendar and daily journal
+    (tabs)/trades.tsx        Trades list
+    (tabs)/account.tsx       Account, daily limits, lock, sign out, delete data
+    trade.tsx                Log / edit trade (modal)
+    import.tsx               CSV and MT5 report import (modal)
+    mt5.tsx                  Connect MetaTrader 5: sync keys, EA download, setup steps (modal)
+  components/                UI pieces: charts, rows, tags, today card, breakdown, sync strip, lock screen…
+  lib/
+    store.ts                 offline-first data store and outbox sync with Supabase
+    pnl.ts                   Trade type, P&L and R math, stats, breakdowns, tags
+    csv.ts                   CSV parsing, column matching, row → trade conversion
+    mt5-report.ts            MT5 history reports (HTML, incl. UTF-16, and Excel) → trades
+    mt5-ea.ts                the Expert Advisor's MQL5 source, filled in per download
+    sync-keys.ts             create / list / revoke sync keys; save the EA file
+    motion.ts                count-up and draw-in helpers (respect Reduce Motion)
+    auth.ts                  session, sign in / up / out, Google, password reset, delete account
+    lock.ts                  Face ID / fingerprint lock
+    notify.ts                local notifications for the daily goal and loss limit
+    supabase.ts, errors.ts, dates.ts, format.ts, sample.ts, theme.ts
+supabase/migrations/         database schema and security rules, run in order
+```
+
+## Ideas for later
+
+- CSV export and broker presets for the import
+- Hold-time breakdown (needs entry and exit times on trades)
+- Screenshots on trades (Supabase Storage)
+- Sign in with Apple (required on the App Store when Google sign-in is offered)
+- Open positions and partial exits; multiple accounts and currencies
+- Broker auto-sync through Supabase Edge Functions

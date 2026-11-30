@@ -1,0 +1,87 @@
+import { router } from 'expo-router';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+
+import { useAuth } from '@/lib/auth';
+import { useTrades } from '@/lib/store';
+import { Space, usePalette } from '@/lib/theme';
+
+import { Button, Txt } from './ui';
+
+/**
+ * What a tab shows when it has no trades to draw: a spinner during the first
+ * load, an error with a retry if that load failed, otherwise an invitation to
+ * log the first trade.
+ */
+export function NoTrades({ title, body }: { title: string; body: string }) {
+  const p = usePalette();
+  const status = useTrades((s) => s.status);
+  const error = useTrades((s) => s.error);
+  const userId = useAuth((s) => s.session?.user.id);
+
+  if (status === 'idle' || status === 'loading') {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={p.accent} accessibilityLabel="Loading your trades" />
+      </View>
+    );
+  }
+
+  if (status === 'error') {
+    // Offline on a fresh device: say so, but still let them log trades; they upload once the connection is back.
+    return (
+      <View style={styles.wrap}>
+        <Txt variant="h2">Couldn’t load your trades</Txt>
+        <Txt variant="body" style={styles.body}>
+          {error} Anything you log now is saved on this phone and uploads later.
+        </Txt>
+        <Button label="Try again" onPress={() => userId && useTrades.getState().syncFor(userId)} style={styles.cta} />
+        <Button label="Log a trade" kind="secondary" onPress={() => router.push('/trade')} style={styles.cta} />
+      </View>
+    );
+  }
+
+  return <EmptyState title={title} body={body} />;
+}
+
+function EmptyState({ title, body }: { title: string; body: string }) {
+  const loadSample = useTrades((s) => s.loadSample);
+
+  return (
+    <View style={styles.wrap}>
+      <Txt variant="h2">{title}</Txt>
+      <Txt variant="body" style={styles.body}>
+        {body}
+      </Txt>
+      <Button label="Log a trade" onPress={() => router.push('/trade')} style={styles.cta} />
+      <Button label="Import from a CSV file" kind="secondary" onPress={() => router.push('/import')} style={styles.cta} />
+      <Button label="Try it with sample trades" kind="ghost" onPress={loadSample} />
+      <Txt variant="tiny" style={styles.hint}>
+        Sample trades are saved to your account. You can delete them all from the Account tab.
+      </Txt>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    paddingHorizontal: Space.gutter,
+    paddingTop: Space.xxl,
+    gap: Space.sm,
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: {
+    maxWidth: 340,
+    marginBottom: Space.lg,
+  },
+  cta: {
+    alignSelf: 'stretch',
+  },
+  hint: {
+    textAlign: 'center',
+    marginBottom: Space.sm,
+  },
+});

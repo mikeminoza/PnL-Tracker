@@ -1,0 +1,326 @@
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Field, Input, Notice, confirmAction } from '@/components/form';
+import { Button, Card, Glow, Rule, Txt } from '@/components/ui';
+import { deleteAccount, signOut, useAuth } from '@/lib/auth';
+import { friendlyError } from '@/lib/errors';
+import { parseNumber } from '@/lib/format';
+import { biometricSupport, setLockEnabled, useLock, type BiometricSupport } from '@/lib/lock';
+import { askNotificationPermission } from '@/lib/notify';
+import { useTrades } from '@/lib/store';
+import { Space, usePalette } from '@/lib/theme';
+
+export default function AccountScreen() {
+  const insets = useSafeAreaInsets();
+  const user = useAuth((s) => s.session?.user);
+  const tradeCount = useTrades((s) => s.trades.length);
+  const pending = useTrades((s) => s.outbox.length);
+  const deleteAll = useTrades((s) => s.deleteAll);
+  const [busy, setBusy] = useState<'sign-out' | 'account' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const provider = user?.app_metadata?.provider === 'google' ? 'Google' : 'email and password';
+  // Google-only accounts have no password to change.
+  const hasPassword = (user?.app_metadata?.providers as string[] | undefined)?.includes('email') ?? user?.app_metadata?.provider === 'email';
+
+  const run = async (kind: NonNullable<typeof busy>, action: () => Promise<void>, failure: string) => {
+    setBusy(kind);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(`${failure} ${friendlyError(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const doSignOut = () => run('sign-out', signOut, 'Couldn’t sign out.');
+  const askSignOut = () => {
+    if (pending === 0) return void doSignOut();
+    // Signing out clears this phone's copy, including changes that never reached the server.
+    confirmAction({
+      title: `${pending} ${pending === 1 ? 'change hasn’t' : 'changes haven’t'} uploaded yet`,
+      message: 'Signing out now removes them from this phone for good. Get online first to keep them.',
+      confirmLabel: 'Sign out anyway',
+      busyLabel: 'Signing out…',
+      icon: 'warning',
+      onConfirm: doSignOut,
+    });
+  };
+
+  return (
+    <ScrollView
+      style={styles.screen}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
+      <Glow />
+      <Txt variant="h1" accessibilityRole="header" style={styles.gutter}>
+        Account
+      </Txt>
+
+      <Card style={styles.block}>
+        <Row label="Signed in as" value={user?.email ?? 'Unknown'} />
+        <Rule style={styles.rule} />
+        <Row label="Signs in with" value={provider} />
+        <Rule style={styles.rule} />
+        <Row label="Trades in your account" value={tradeCount.toLocaleString('en-US')} />
+      </Card>
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        MetaTrader 5
+      </Txt>
+      <View style={[styles.gutter, styles.actions, { marginTop: 0 }]}>
+        <Txt variant="small">
+          Send closed MT5 positions to your journal automatically with an EA (MT5 desktop only), or import an MT5 history report.
+        </Txt>
+        <Button label="Connect MetaTrader 5" kind="secondary" onPress={() => router.push('/mt5')} />
+      </View>
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        Daily limits
+      </Txt>
+      <DailyLimits />
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        Privacy
+      </Txt>
+      <LockSetting />
+
+      <View style={[styles.gutter, styles.actions, { marginTop: Space.xxl }]}>
+        <Notice message={error} />
+        {hasPassword && (
+          <Button label="Change password" kind="secondary" disabled={busy !== null} onPress={() => router.push('/reset-password')} />
+        )}
+        <Button label={busy === 'sign-out' ? 'Signing out…' : 'Sign out'} kind="secondary" disabled={busy !== null} onPress={askSignOut} />
+      </View>
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        Delete data
+      </Txt>
+      <View style={[styles.gutter, styles.actions]}>
+        <Txt variant="small">Deleting trades or your account removes them from every device. You can’t undo either.</Txt>
+        <Button
+          label="Delete all trades"
+          kind="danger"
+          disabled={busy !== null || tradeCount === 0}
+          onPress={() =>
+            confirmAction({
+              title: `Delete all ${tradeCount} trades?`,
+              message: 'Your account, journal and limits stay, but every trade is removed for good.',
+              confirmLabel: 'Delete all trades',
+              onConfirm: deleteAll,
+            })
+          }
+        />
+        <Button
+          label={busy === 'account' ? 'Deleting account…' : 'Delete account'}
+          kind="danger"
+          disabled={busy !== null}
+          onPress={() =>
+            confirmAction({
+              title: 'Delete your account?',
+              message: 'Your login, trades, journal and settings are removed for good.',
+              confirmLabel: 'Delete account',
+              busyLabel: 'Deleting…',
+              onConfirm: () => run('account', deleteAccount, 'Couldn’t delete your account.'),
+            })
+          }
+        />
+      </View>
+    </ScrollView>
+  );
+}
+
+const amountText = (n: number | null) => (n === null ? '' : String(n));
+
+/** Daily goal and loss limit. Saved to the account, so they follow you to other devices. */
+function DailyLimits() {
+  const p = usePalette();
+  const settings = useTrades((s) => s.settings);
+  const saveSettings = useTrades((s) => s.saveSettings);
+  const [goal, setGoal] = useState(amountText(settings.dailyGoal));
+  const [limit, setLimit] = useState(amountText(settings.dailyLossLimit));
+  const [saved, setSaved] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  // Limits can arrive from the server after this screen opens; show them unless the person is mid-edit.
+  const [shown, setShown] = useState(settings);
+  if (shown !== settings) {
+    setShown(settings);
+    if (!dirty) {
+      setGoal(amountText(settings.dailyGoal));
+      setLimit(amountText(settings.dailyLossLimit));
+    }
+  }
+
+  const parseAmount = (s: string) => (s.trim() === '' ? null : parseNumber(s.replace(/^\$/, '')));
+  const goalValue = parseAmount(goal);
+  const limitValue = parseAmount(limit);
+  const goalError = goalValue !== null && !(goalValue > 0) ? 'Enter an amount above 0, or leave it empty.' : undefined;
+  const limitError = limitValue !== null && !(limitValue > 0) ? 'Enter an amount above 0, or leave it empty.' : undefined;
+  const changed = goalValue !== settings.dailyGoal || limitValue !== settings.dailyLossLimit;
+
+  const save = async () => {
+    if (goalError || limitError) return;
+    setDirty(false);
+    saveSettings({ dailyGoal: goalValue, dailyLossLimit: limitValue });
+    if (Platform.OS === 'web') {
+      setSaved('Saved. Today’s progress shows on the Overview.');
+      return;
+    }
+    const allowed = goalValue !== null || limitValue !== null ? await askNotificationPermission() : true;
+    setSaved(
+      allowed
+        ? 'Saved. You’ll get a notification when today crosses either line.'
+        : 'Saved. Notifications are off for PnL Tracker, so you’ll only see this on the Overview. Turn them on in your phone’s settings.',
+    );
+  };
+
+  return (
+    <View style={[styles.gutter, styles.actions, { marginTop: 0 }]}>
+      <Txt variant="small">
+        Get a heads-up when today’s net P&L reaches your goal or hits your loss limit.
+      </Txt>
+      <View style={styles.pair}>
+        <Field label="Daily goal" error={goalError} style={styles.flex}>
+          <Input
+            value={goal}
+            onChangeText={(v) => {
+              setGoal(v);
+              setDirty(true);
+              setSaved(null);
+            }}
+            accessibilityLabel="Daily goal in dollars"
+            placeholder="e.g. 500"
+            keyboardType="decimal-pad"
+          />
+        </Field>
+        <Field label="Daily loss limit" error={limitError} style={styles.flex}>
+          <Input
+            value={limit}
+            onChangeText={(v) => {
+              setLimit(v);
+              setDirty(true);
+              setSaved(null);
+            }}
+            accessibilityLabel="Daily loss limit in dollars"
+            placeholder="e.g. 300"
+            keyboardType="decimal-pad"
+          />
+        </Field>
+      </View>
+      <Notice message={saved} tone="info" />
+      <Button label="Save limits" kind="secondary" onPress={save} disabled={!changed || !!goalError || !!limitError} />
+      <Txt variant="tiny" color={p.muted}>
+        Leave a field empty to turn that alert off.
+      </Txt>
+    </View>
+  );
+}
+
+/** Face ID / fingerprint lock for this device. */
+function LockSetting() {
+  const p = usePalette();
+  const enabled = useLock((s) => s.enabled);
+  const [support, setSupport] = useState<BiometricSupport | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    biometricSupport().then((s) => !cancelled && setSupport(s));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const label = support?.label ?? 'Face ID';
+  const toggle = async (next: boolean) => {
+    setMessage(null);
+    const ok = await setLockEnabled(next, label);
+    if (!ok) setMessage(`${label} didn’t confirm, so the lock is still off.`);
+  };
+
+  return (
+    <Card style={[styles.block, { marginTop: 0 }]}>
+      <View style={styles.switchRow}>
+        <View style={styles.flex}>
+          <Txt variant="bodyStrong">Lock with {label}</Txt>
+          <Txt variant="small">
+            {support && !support.available
+              ? support.reason
+              : 'Asks for it when the app opens or comes back after 30 seconds away. Only on this phone.'}
+          </Txt>
+          {message ? (
+            <Txt variant="small" color={p.loss}>
+              {message}
+            </Txt>
+          ) : null}
+        </View>
+        <Switch
+          value={enabled}
+          onValueChange={toggle}
+          disabled={!support?.available}
+          accessibilityLabel={`Lock with ${label}`}
+          trackColor={{ true: p.accent, false: p.rule }}
+        />
+      </View>
+    </Card>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.row}>
+      <Txt variant="small">{label}</Txt>
+      <Txt variant="bodyStrong" numberOfLines={1}>
+        {value}
+      </Txt>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
+  gutter: {
+    paddingHorizontal: Space.gutter,
+  },
+  block: {
+    marginTop: Space.xl,
+    marginHorizontal: Space.gutter,
+  },
+  row: {
+    paddingHorizontal: Space.gutter,
+    paddingVertical: Space.md,
+    gap: 2,
+  },
+  rule: {
+    marginLeft: Space.gutter,
+  },
+  actions: {
+    gap: Space.md,
+    marginTop: Space.lg,
+  },
+  sectionHead: {
+    marginTop: Space.xxl,
+    marginBottom: Space.md,
+  },
+  pair: {
+    flexDirection: 'row',
+    gap: Space.md,
+  },
+  flex: {
+    flex: 1,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.md,
+    paddingHorizontal: Space.gutter,
+    paddingVertical: Space.md,
+  },
+});
