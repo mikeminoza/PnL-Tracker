@@ -174,7 +174,7 @@ the sign-in screen.
 **Expo Go limits:**
 - Face ID needs a development build to show the app's own permission text. In Expo Go it uses Expo Go's.
 - Local notifications work in Expo Go.
-- For store builds, use EAS: `npx eas-cli@latest build`.
+- For installable builds, see [Ship it](#ship-it).
 
 Checks:
 
@@ -183,6 +183,36 @@ npm run typecheck
 npx expo lint
 npx expo-doctor
 ```
+
+## Ship it
+
+### Android app
+
+Every push to `master` runs `.eas/workflows/deploy-preview.yml` on Expo (the GitHub repo is linked to the Expo project
+`@mikeminoza/pnl-tracker`):
+
+- **Native code unchanged:** the push ships as an over-the-air update on the `preview` channel. Installed apps download
+  it in the background and show "A new version of PnL Tracker is ready" with a **Restart** button.
+- **Native code changed** (a new native library, `app.json` changes, an Expo SDK upgrade): the workflow builds a new
+  `preview` APK instead. Share its link from the Expo dashboard; people install it once, over the old one.
+- Put `[eas skip]` in a commit message to push without touching phones.
+
+Which one happens is decided by the native code's **fingerprint**. `app.json` uses it as the runtime version, so an update
+only ever reaches builds that can run it.
+
+The Supabase values for cloud builds and updates live in the `preview` environment on Expo, not in `.env.local`. After
+changing them, run `npx eas-cli@latest env:push --environment preview --path .env.local`.
+
+By hand, if needed: `npx eas-cli@latest build -p android --profile preview` for an APK, or
+`npx eas-cli@latest workflow:run .eas/workflows/deploy-preview.yml` to run the workflow without pushing.
+
+Free plan: 15 Android builds and 60 workflow minutes a month. Updates don't use builds.
+
+### Website
+
+Vercel builds `master` with `vercel.json`: a static export plus a rewrite, so links such as `/reset-password` load the
+app. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the Vercel project, and add the site's
+address to Supabase's **Site URL** and **Redirect URLs** (`https://<your-site>/**`).
 
 ## Project layout
 
