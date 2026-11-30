@@ -1,0 +1,53 @@
+# Every push to master reaches the Android app on its own:
+# - If the native code is unchanged, an installed build can run the new code, so it ships as an
+#   over-the-air update on the "preview" channel (no new build, nothing to reinstall).
+# - If the native code changed (a new native library, app.json changes, an Expo SDK upgrade), it
+#   starts a new "preview" APK build instead. Share that build's link so people reinstall once.
+#
+# The fingerprint is a hash of everything native; app.json's runtimeVersion uses the same hash, so
+# an update only ever goes to builds that can run it.
+#
+# Skip a push with [eas skip] in the commit message. Run by hand with:
+#   npx eas-cli@latest workflow:run .eas/workflows/deploy-preview.yml
+
+name: Deploy preview (Android)
+
+on:
+  push:
+    branches: ['master']
+
+jobs:
+  fingerprint:
+    name: Fingerprint
+    type: fingerprint
+    environment: preview
+
+  get_android_build:
+    name: Check for a matching Android build
+    needs: [fingerprint]
+    type: get-build
+    params:
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+      profile: preview
+      platform: android
+      # Two quick pushes after a native change: wait for the first build instead of starting another.
+      wait_for_in_progress: true
+
+  build_android:
+    name: Build Android APK
+    needs: [get_android_build]
+    if: ${{ !needs.get_android_build.outputs.build_id }}
+    type: build
+    params:
+      platform: android
+      profile: preview
+
+  publish_android_update:
+    name: Publish Android update
+    needs: [get_android_build]
+    if: ${{ needs.get_android_build.outputs.build_id }}
+    type: update
+    environment: preview
+    params:
+      channel: preview
+      platform: android

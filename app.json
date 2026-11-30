@@ -57,7 +57,7 @@
     },
     "owner": "mikeminoza",
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/32a534c7-2ec6-4f62-9296-1f1e28013e23"
