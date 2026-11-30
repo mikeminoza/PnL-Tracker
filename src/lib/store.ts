@@ -7,7 +7,7 @@ import { todayKey, type DateKey } from './dates';
 import { friendlyError } from './errors';
 import { formatMoney, formatPnl } from './format';
 import { notifyNow } from './notify';
-import { dayNet, normalizeTrade, type Side, type Trade, type TradeInput, type TradeSource } from './pnl';
+import { TILT_LOSSES, dayNet, lossStreakOn, normalizeTrade, type Side, type Trade, type TradeInput, type TradeSource } from './pnl';
 import { sampleTrades } from './sample';
 import { supabase } from './supabase';
 
@@ -72,7 +72,7 @@ interface TradeState extends Data {
   syncMessage: string | null;
   lastSyncedAt: number | null;
   /** Which daily alerts already fired today, so each fires once. */
-  alerts: Record<DateKey, { goal?: boolean; limit?: boolean }>;
+  alerts: Record<DateKey, { goal?: boolean; limit?: boolean; tilt?: boolean }>;
   hydrated: boolean;
 
   syncFor: (userId: string) => Promise<void>;
@@ -362,6 +362,12 @@ export const useTrades = create<TradeState>()(
         if (dailyGoal && after >= dailyGoal && !fired.goal) {
           fired.goal = true;
           void notifyNow('Daily goal reached', `You’re up ${formatPnl(after)} today. Your goal was ${formatMoney(dailyGoal)}.`);
+        }
+        // A losing run, unless the loss limit alert already told them to stop for the day.
+        const run = lossStreakOn(next, today);
+        if (run >= TILT_LOSSES && run > lossStreakOn(prev, today) && !fired.tilt && !fired.limit) {
+          fired.tilt = true;
+          void notifyNow('Time for a break', `That’s ${run} losses in a row today. Step away before your next trade.`);
         }
         set({ alerts: { [today]: fired } });
       }

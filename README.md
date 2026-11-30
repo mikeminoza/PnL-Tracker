@@ -14,12 +14,22 @@ and the web.
   strip above the tabs shows anything still waiting, and anything the server refused.
 - **Overview**:
   - A **Today** card showing today's P&L on a track from your daily loss limit to your daily goal.
-  - Net P&L for 7D / 30D / 90D / YTD / all time, with an equity curve.
-  - Win rate, profit factor, **average R**, **expectancy**, average win and loss, and best and worst day.
+  - Net P&L for the last 7 / 30 / 90 days, **any month**, **any year** or all time, with an equity curve. Month and
+    Year step back and forward, and the label opens a picker showing every month's P&L.
+  - Win rate, profit factor, **average R**, **expectancy**, average win and loss, best and worst day, **max
+    drawdown** and the **longest win and loss streaks**.
   - A **breakdown** by symbol, setup, mistake, weekday or long vs short.
 - **Calendar**: a month grid shaded green or red by daily P&L, the trades for any day, weekly totals, and a **daily
-  journal** (a pre-market plan and an end-of-day review). Days with notes get a dot.
-- **Trades**: every trade grouped by day, with R and tags, filterable by symbol, tag or note.
+  journal** (a pre-market plan and an end-of-day review). Days with notes get a dot. Tap the month name to jump to any
+  month or year. Each week's total opens its report card.
+- **Trades**: every trade grouped by day, with R and tags, filterable by symbol, tag or note, and by **month or
+  year**, with the total for what's shown.
+- **Report card**: a week or a month at a glance, from **Report** on the Overview or the Calendar. Net P&L against the
+  period before, the main numbers, the best and worst trades, the best setup, the costliest mistake, and a
+  **discipline grade**. Share it as text (on desktop browsers it's copied to the clipboard).
+- **Tilt guard**: after 3 losses in a row on one day, or once today is past your loss limit, the Today card and the
+  Log a trade screen suggest a break. On the phone, a notification fires the moment the third loss in a row is saved,
+  once per day.
 - **CSV import**: works with any broker's export. Columns are matched by name and you can correct them. US and
   European dates and `$1,234.50`-style numbers are understood. Rows that match trades you already have are skipped, and
   rows that can't be read are listed with their line number.
@@ -55,6 +65,13 @@ R     = net ÷ risk
 - **Profit factor** is gross profit ÷ gross loss.
 - **Expectancy** is the average net per trade.
 - **Average R** only counts trades that have a stop.
+- **Max drawdown** is the largest drop from a high point of running P&L, measured on end-of-day totals for the chosen
+  period. Running P&L starts at zero, so a period that opens with losses counts as a drawdown too.
+- **Streaks** follow the order trades closed (by day, then the order they were logged). Break-even trades neither
+  extend nor break a run.
+- The **discipline grade** in the report card scores how you traded, not what you made. It's the average of these
+  checks: trades with a stop, trades with no mistake tagged, days inside your loss limit (only when a limit is set),
+  and trading days with a written plan in the journal. A is 90% or more, B 80%, C 70%, D 60%, and F below that.
 - A trade with two setup tags counts under both in the setup breakdown.
 
 ## How data is stored and synced
@@ -232,10 +249,13 @@ src/
     trade.tsx                Log / edit trade (modal)
     import.tsx               CSV and MT5 report import (modal)
     mt5.tsx                  Connect MetaTrader 5: sync keys, EA download, setup steps (modal)
-  components/                UI pieces: charts, rows, tags, today card, breakdown, sync strip, lock screen…
+    report.tsx               Weekly / monthly report card and sharing (modal)
+  components/                UI pieces: charts, rows, tags, today card, breakdown, sync strip, lock screen,
+                             month / year picker…
   lib/
     store.ts                 offline-first data store and outbox sync with Supabase
-    pnl.ts                   Trade type, P&L and R math, stats, breakdowns, tags
+    pnl.ts                   Trade type, P&L and R math, stats, drawdown, streaks, ranges, breakdowns, tags
+    report.ts                report card periods, highlights, discipline grade, share text
     csv.ts                   CSV parsing, column matching, row → trade conversion
     mt5-report.ts            MT5 history reports (HTML, incl. UTF-16, and Excel) → trades
     mt5-ea.ts                the Expert Advisor's MQL5 source, filled in per download
@@ -243,7 +263,7 @@ src/
     motion.ts                count-up and draw-in helpers (respect Reduce Motion)
     auth.ts                  session, sign in / up / out, Google, password reset, delete account
     lock.ts                  Face ID / fingerprint lock
-    notify.ts                local notifications for the daily goal and loss limit
+    notify.ts                local notifications for the daily goal, loss limit and losing streak
     supabase.ts, errors.ts, dates.ts, format.ts, sample.ts, theme.ts
 supabase/migrations/         database schema and security rules, run in order
 ```

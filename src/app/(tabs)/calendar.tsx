@@ -6,10 +6,28 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NoTrades } from '@/components/empty-state';
 import { ChevronIcon } from '@/components/icons';
 import { JournalEditor } from '@/components/journal-editor';
+import { PeriodSheet } from '@/components/period-picker';
 import { useTradeRefresh } from '@/components/refresh';
 import { TradeRow } from '@/components/trade-row';
-import { Button, Card, Glow, IconButton, Pnl, Rule, Txt } from '@/components/ui';
-import { daysInMonth, formatDay, formatLongDay, formatMonth, fromKey, mondayIndex, toKey, todayKey, type DateKey } from '@/lib/dates';
+import { Button, Card, Glow, IconButton, Pnl, PressableScale, Rule, Txt } from '@/components/ui';
+import {
+  daysInMonth,
+  formatDay,
+  formatLongDay,
+  formatMonth,
+  formatSpan,
+  fromKey,
+  monthFirst,
+  monthLast,
+  monthOf,
+  mondayIndex,
+  sameMonth,
+  shiftMonth,
+  toKey,
+  todayKey,
+  type DateKey,
+  type MonthCursor,
+} from '@/lib/dates';
 import { formatCompactPnl, signTone } from '@/lib/format';
 import { dailyTotals, netPnl, sortTrades, type DayTotal } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
@@ -28,11 +46,9 @@ export default function CalendarScreen() {
   const refresh = useTradeRefresh();
 
   const today = todayKey();
-  const [cursor, setCursor] = useState(() => {
-    const d = fromKey(today);
-    return { year: d.getFullYear(), month: d.getMonth() };
-  });
+  const [cursor, setCursor] = useState<MonthCursor>(() => monthOf(today));
   const [selected, setSelected] = useState<DateKey>(today);
+  const [picking, setPicking] = useState(false);
 
   const totals = useMemo(() => dailyTotals(trades), [trades]);
 
@@ -63,11 +79,13 @@ export default function CalendarScreen() {
   const gridWidth = Math.min(width, 520) - Space.gutter * 2;
   const cell = Math.floor((gridWidth - GAP * 6) / 7);
 
-  const shiftMonth = (delta: number) => {
-    const d = new Date(year, month + delta, 1);
-    setCursor({ year: d.getFullYear(), month: d.getMonth() });
-    setSelected(toKey(d) <= today && toKey(new Date(d.getFullYear(), d.getMonth() + 1, 0)) >= today ? today : toKey(d));
+  // Moving to another month selects today if it's in that month, otherwise the 1st.
+  const goToMonth = (c: MonthCursor) => {
+    setCursor(c);
+    setSelected(monthFirst(c) <= today && monthLast(c) >= today ? today : monthFirst(c));
   };
+  const thisMonth = monthOf(today);
+  const onThisMonth = sameMonth(cursor, thisMonth);
 
   if (trades.length === 0 && Object.keys(journal).length === 0) {
     return (
@@ -83,22 +101,55 @@ export default function CalendarScreen() {
       <Glow />
       <View style={styles.gutter}>
         <View style={styles.monthHead}>
-          <Txt variant="h1" accessibilityRole="header">
-            {formatMonth(year, month)}
-          </Txt>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={`${formatMonth(year, month)}. Choose another month`}
+            onPress={() => setPicking(true)}
+            scaleTo={0.97}
+            style={styles.monthTitle}>
+            <Txt variant="h1" accessibilityRole="header" numberOfLines={1} style={styles.monthTitleText}>
+              {formatMonth(year, month)}
+            </Txt>
+            <ChevronIcon color={p.muted} direction="down" size={20} />
+          </PressableScale>
           <View style={styles.monthNav}>
-            <NavButton direction="left" label="Previous month" onPress={() => shiftMonth(-1)} />
-            <NavButton direction="right" label="Next month" onPress={() => shiftMonth(1)} />
+            <NavButton direction="left" label="Previous month" onPress={() => goToMonth(shiftMonth(cursor, -1))} />
+            <NavButton direction="right" label="Next month" onPress={() => goToMonth(shiftMonth(cursor, 1))} />
           </View>
         </View>
         <View style={styles.monthSummary}>
           <Pnl value={monthNet} size={Size.h2} />
-          <Txt variant="small">
+          <Txt variant="small" style={{ flex: 1 }}>
             {monthDays.length === 0
               ? 'No trades this month'
               : `${monthDays.length} trading ${monthDays.length === 1 ? 'day' : 'days'}, ${greenDays} green`}
           </Txt>
         </View>
+        <View style={styles.monthLinks}>
+          {!onThisMonth && (
+            <Pressable accessibilityRole="button" onPress={() => goToMonth(thisMonth)} hitSlop={8}>
+              <Txt variant="smallStrong" color={p.gain}>
+                ‹ Back to this month
+              </Txt>
+            </Pressable>
+          )}
+          {monthDays.length > 0 && (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => router.push({ pathname: '/report', params: { kind: 'month', day: monthFirst(cursor) } })}
+              hitSlop={8}
+              style={{ marginLeft: 'auto' }}>
+              <Txt variant="smallStrong">Month report card ›</Txt>
+            </Pressable>
+          )}
+        </View>
+        <PeriodSheet
+          visible={picking}
+          onClose={() => setPicking(false)}
+          value={{ year, month }}
+          onChange={(v) => v && v.month !== null && goToMonth({ year: v.year, month: v.month })}
+          trades={trades}
+        />
 
         <View style={[styles.weekRow, { gap: GAP }]}>
           {WEEKDAYS.map((d) => (
@@ -244,6 +295,7 @@ function DayCell({
 }
 
 function WeekTotals({ weeks, totals }: { weeks: (DateKey | null)[][]; totals: Map<DateKey, DayTotal> }) {
+  const p = usePalette();
   // Only days inside the visible month count, so the weeks add up to the month total.
   const rows = weeks
     .map((week) => {
@@ -272,7 +324,11 @@ function WeekTotals({ weeks, totals }: { weeks: (DateKey | null)[][]; totals: Ma
         {rows.map((w, i) => (
           <View key={w.start}>
             {i > 0 && <Rule style={{ marginHorizontal: Space.lg }} />}
-            <View style={styles.weekTotal}>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityHint="Opens the report card for this week"
+              onPress={() => router.push({ pathname: '/report', params: { kind: 'week', day: w.start } })}
+              style={({ pressed }) => [styles.weekTotal, pressed && { opacity: 0.6 }]}>
               <View style={{ flex: 1 }}>
                 <Txt variant="bodyStrong">{formatSpan(w.start, w.end)}</Txt>
                 <Txt variant="small">
@@ -280,19 +336,13 @@ function WeekTotals({ weeks, totals }: { weeks: (DateKey | null)[][]; totals: Ma
                 </Txt>
               </View>
               <Pnl value={w.net} size={Size.h3 + 1} />
-            </View>
+              <ChevronIcon color={p.dim} size={16} />
+            </Pressable>
           </View>
         ))}
       </Card>
     </View>
   );
-}
-
-/** "Nov 2 – 8", or "Nov 30" for a one-day week at the end of the month. */
-function formatSpan(start: DateKey, end: DateKey) {
-  const s = fromKey(start);
-  const month = s.toLocaleDateString('en-US', { month: 'short' });
-  return start === end ? `${month} ${s.getDate()}` : `${month} ${s.getDate()} – ${fromKey(end).getDate()}`;
 }
 
 function NavButton({ direction, label, onPress }: { direction: 'left' | 'right'; label: string; onPress: () => void }) {
@@ -316,9 +366,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  monthTitle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    marginRight: Space.sm,
+  },
+  monthTitleText: {
+    flexShrink: 1,
+  },
   monthNav: {
     flexDirection: 'row',
     gap: Space.sm,
+  },
+  monthLinks: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 20,
+    marginBottom: Space.lg,
   },
   navButton: {
     width: 38,
@@ -332,7 +398,7 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     gap: Space.md,
     marginTop: Space.xs,
-    marginBottom: Space.xl,
+    marginBottom: Space.sm,
   },
   weekRow: {
     flexDirection: 'row',
@@ -381,6 +447,7 @@ const styles = StyleSheet.create({
   weekTotal: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: Space.sm,
     paddingHorizontal: Space.lg,
     paddingVertical: Space.md,
   },

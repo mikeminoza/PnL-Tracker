@@ -66,6 +66,7 @@ export default function RootLayout() {
               <Stack.Screen name="trade" options={{ presentation: 'modal' }} />
               <Stack.Screen name="import" options={{ presentation: 'modal' }} />
               <Stack.Screen name="mt5" options={{ presentation: 'modal' }} />
+              <Stack.Screen name="report" options={{ presentation: 'modal' }} />
             </Stack.Protected>
             <Stack.Protected guard={!session}>
               <Stack.Screen name="sign-in" />

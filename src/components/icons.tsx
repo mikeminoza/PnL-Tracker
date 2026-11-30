@@ -36,16 +36,36 @@ export function PlusIcon({ color, size = 24, strokeWidth = 2.5 }: IconProps) {
   );
 }
 
-export function ChevronIcon({ color, size = 20, strokeWidth = 2.25, direction = 'right' }: IconProps & { direction?: 'left' | 'right' }) {
+const CHEVRONS = { right: 'M9 5l7 7-7 7', left: 'M15 5l-7 7 7 7', down: 'M5 9l7 7 7-7' } as const;
+
+export function ChevronIcon({ color, size = 20, strokeWidth = 2.25, direction = 'right' }: IconProps & { direction?: keyof typeof CHEVRONS }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
-        d={direction === 'right' ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7'}
+        d={CHEVRONS[direction]}
         stroke={color}
         strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </Svg>
+  );
+}
+
+export function ReportIcon({ color, size = 24, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={5} y={4.5} width={14} height={16.5} rx={2.5} stroke={color} strokeWidth={strokeWidth} />
+      <Path d="M9 3h6v3H9zM9 12.5l2 2 4-4M9 17.5h6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function ShareIcon({ color, size = 20, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 3v12M7.5 7.5L12 3l4.5 4.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M5 12.5V18a3 3 0 003 3h8a3 3 0 003-3v-5.5" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
     </Svg>
   );
 }

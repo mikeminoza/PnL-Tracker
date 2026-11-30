@@ -156,16 +156,30 @@ export function Button({
 }
 
 /** Round dark icon button, as used for back, close and actions in the header. */
-export function IconButton({ onPress, label, children, size = 40 }: { onPress: () => void; label: string; children: ReactNode; size?: number }) {
+export function IconButton({
+  onPress,
+  label,
+  children,
+  size = 40,
+  disabled = false,
+}: {
+  onPress: () => void;
+  label: string;
+  children: ReactNode;
+  size?: number;
+  disabled?: boolean;
+}) {
   const p = usePalette();
   return (
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled }}
       onPress={onPress}
+      disabled={disabled}
       hitSlop={6}
       scaleTo={0.92}
-      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.3 : 1 }}>
       {children}
     </PressableScale>
   );

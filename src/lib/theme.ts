@@ -26,6 +26,8 @@ const palette = {
   gain: '#2FD27F',
   loss: '#F2566B',
   flat: '#8D8D94',
+  /** Cautions that aren't losses: a losing streak, a middling grade. */
+  warn: '#F5B54A',
   /** Buttons and links. */
   accent: '#1FB26F',
   onAccent: '#FFFFFF',

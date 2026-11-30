@@ -62,3 +62,57 @@ export function daysInMonth(year: number, month: number): number {
 export function mondayIndex(d: Date): number {
   return (d.getDay() + 6) % 7;
 }
+
+/** A calendar month: `month` runs 0 (January) to 11 (December), like Date. */
+export interface MonthCursor {
+  year: number;
+  month: number;
+}
+
+export function monthOf(key: DateKey): MonthCursor {
+  const d = fromKey(key);
+  return { year: d.getFullYear(), month: d.getMonth() };
+}
+
+export function shiftMonth(c: MonthCursor, delta: number): MonthCursor {
+  const d = new Date(c.year, c.month + delta, 1);
+  return { year: d.getFullYear(), month: d.getMonth() };
+}
+
+export function sameMonth(a: MonthCursor, b: MonthCursor): boolean {
+  return a.year === b.year && a.month === b.month;
+}
+
+/** "2026-11-", the start every day key in that month shares. */
+export function monthPrefix(c: MonthCursor): string {
+  return `${c.year}-${pad(c.month + 1)}-`;
+}
+
+export function monthFirst(c: MonthCursor): DateKey {
+  return toKey(new Date(c.year, c.month, 1));
+}
+
+export function monthLast(c: MonthCursor): DateKey {
+  return toKey(new Date(c.year, c.month + 1, 0));
+}
+
+/** "Nov" */
+export function formatShortMonth(month: number): string {
+  return new Date(2000, month, 1).toLocaleDateString('en-US', { month: 'short' });
+}
+
+/** The Monday of the week a day falls in. */
+export function weekStart(key: DateKey): DateKey {
+  return addDays(key, -mondayIndex(fromKey(key)));
+}
+
+/** "Nov 24 – 30", "Nov 28 – Dec 4", or "Dec 29, 2025 – Jan 4, 2026" across a new year. */
+export function formatSpan(start: DateKey, end: DateKey): string {
+  const s = fromKey(start);
+  const e = fromKey(end);
+  const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (start === end) return short(s);
+  if (s.getFullYear() !== e.getFullYear()) return `${short(s)}, ${s.getFullYear()} – ${short(e)}, ${e.getFullYear()}`;
+  if (s.getMonth() === e.getMonth()) return `${short(s)} – ${e.getDate()}`;
+  return `${short(s)} – ${short(e)}`;
+}

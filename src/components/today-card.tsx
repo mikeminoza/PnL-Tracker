@@ -5,10 +5,11 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTimin
 
 import { todayKey } from '@/lib/dates';
 import { formatMoney } from '@/lib/format';
-import { dayNet } from '@/lib/pnl';
+import { TILT_LOSSES, dayNet, lossStreakOn } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
 import { Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
+import { WarningIcon } from './icons';
 import { Card, Pnl, Txt } from './ui';
 
 /**
@@ -47,6 +48,9 @@ export function TodayCard() {
 
   const limitHit = dailyLossLimit !== null && net <= -dailyLossLimit;
   const goalHit = dailyGoal !== null && net >= dailyGoal;
+  const lossRun = lossStreakOn(trades, today);
+  // The loss limit message already says to stop, so the streak warning only shows before it.
+  const tilted = lossRun >= TILT_LOSSES && !limitHit;
   let status: string;
   if (limitHit) status = 'Loss limit hit. Time to stop trading for the day.';
   else if (goalHit) status = 'Daily goal reached.';
@@ -55,7 +59,7 @@ export function TodayCard() {
   else status = `${formatMoney((dailyLossLimit ?? 0) + net)} left before your loss limit`;
 
   return (
-    <Card style={[styles.card, limitHit && { borderColor: alpha(p.loss, 0.6) }]}>
+    <Card style={[styles.card, limitHit ? { borderColor: alpha(p.loss, 0.6) } : tilted && { borderColor: alpha(p.warn, 0.55) }]}>
       <View style={styles.head}>
         <View>
           <Txt variant="small">Today</Txt>
@@ -95,6 +99,15 @@ export function TodayCard() {
             Set a daily goal and loss limit
           </Txt>
         </Pressable>
+      )}
+
+      {tilted && (
+        <View style={[styles.tilt, { backgroundColor: alpha(p.warn, 0.1) }]} accessibilityRole="alert">
+          <WarningIcon color={p.warn} size={18} />
+          <Txt variant="small" color={p.ink} style={{ flex: 1 }}>
+            {lossRun} losses in a row today. Take a break before your next trade.
+          </Txt>
+        </View>
       )}
     </Card>
   );
@@ -136,5 +149,14 @@ const styles = StyleSheet.create({
   ends: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  tilt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.sm,
+    borderRadius: Radius.md,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm,
+    marginTop: Space.xs,
   },
 });

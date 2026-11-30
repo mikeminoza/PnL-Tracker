@@ -6,14 +6,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Breakdown } from '@/components/breakdown';
 import { NoTrades } from '@/components/empty-state';
 import { EquityChart } from '@/components/equity-chart';
-import { ImportIcon, JournalIcon, LinkIcon, PlusIcon } from '@/components/icons';
+import { ImportIcon, JournalIcon, LinkIcon, PlusIcon, ReportIcon } from '@/components/icons';
+import { PeriodSheet, PeriodStepper, type PeriodPick } from '@/components/period-picker';
 import { useTradeRefresh } from '@/components/refresh';
 import { TodayCard } from '@/components/today-card';
 import { TradeRow } from '@/components/trade-row';
 import { Card, Glow, Pnl, PressableScale, Segmented, Txt } from '@/components/ui';
-import { formatDay } from '@/lib/dates';
+import { formatDay, formatSpan, monthFirst, monthOf, shiftMonth, todayKey, type MonthCursor } from '@/lib/dates';
 import { formatMoney, formatPercent, formatPnl, formatR } from '@/lib/format';
-import { RANGES, equityCurve, filterByRange, sortTrades, summarize, type RangeKey } from '@/lib/pnl';
+import { RANGES, describeRange, equityCurve, filterByRange, sortTrades, summarize, type RangeKey } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
 import { Font, Size, Space, usePalette } from '@/lib/theme';
 
@@ -21,8 +22,15 @@ const ACTIONS: { label: string; href: Href; Icon: ComponentType<{ color: string;
   { label: 'Log', href: '/trade', Icon: PlusIcon },
   { label: 'Import', href: '/import', Icon: ImportIcon },
   { label: 'Journal', href: '/calendar', Icon: JournalIcon },
+  { label: 'Report', href: '/report', Icon: ReportIcon },
   { label: 'MT5', href: '/mt5', Icon: LinkIcon },
 ];
+
+/** Never past the current month: there's nothing to show in the future. */
+function clampMonth(c: MonthCursor): MonthCursor {
+  const now = monthOf(todayKey());
+  return c.year > now.year || (c.year === now.year && c.month > now.month) ? now : c;
+}
 
 export default function OverviewScreen() {
   const p = usePalette();
@@ -31,12 +39,16 @@ export default function OverviewScreen() {
   const trades = useTrades((s) => s.trades);
   const refresh = useTradeRefresh();
   const [range, setRange] = useState<RangeKey>('30D');
+  // The month (or that month's year) that the Month and Year ranges show.
+  const [at, setAt] = useState<MonthCursor>(() => monthOf(todayKey()));
+  const [picking, setPicking] = useState(false);
 
-  const inRange = useMemo(() => filterByRange(trades, range), [trades, range]);
+  const inRange = useMemo(() => filterByRange(trades, range, at), [trades, range, at]);
   const summary = useMemo(() => summarize(inRange), [inRange]);
   const curve = useMemo(() => equityCurve(inRange), [inRange]);
   const recent = useMemo(() => sortTrades(trades).slice(0, 5), [trades]);
-  const rangeInfo = RANGES.find((r) => r.key === range)!;
+  const firstDate = useMemo(() => trades.reduce((min, t) => (t.date < min ? t.date : min), todayKey()), [trades]);
+  const description = describeRange(range, at);
 
   if (trades.length === 0) {
     return (
@@ -72,14 +84,51 @@ export default function OverviewScreen() {
     { label: 'Average loss', pnl: summary.avgLoss },
     { label: 'Best day', pnl: summary.bestDay?.net ?? null, sub: summary.bestDay ? formatDay(summary.bestDay.date) : undefined },
     { label: 'Worst day', pnl: summary.worstDay?.net ?? null, sub: summary.worstDay ? formatDay(summary.worstDay.date) : undefined },
+    summary.maxDrawdown > 0
+      ? {
+          label: 'Max drawdown',
+          pnl: -summary.maxDrawdown,
+          sub:
+            summary.currentDrawdown > 0
+              ? `${formatMoney(summary.currentDrawdown)} below the high now`
+              : `${formatSpan(summary.drawdownPeak!, summary.drawdownTrough!)}, recovered`,
+        }
+      : { label: 'Max drawdown', value: summary.trades ? 'None' : '—', sub: summary.trades ? 'Never below a high' : undefined },
+    {
+      label: 'Longest streaks',
+      value: summary.trades ? `${summary.longestWinStreak}W · ${summary.longestLossStreak}L` : '—',
+      sub:
+        summary.currentStreak > 0
+          ? `Now ${summary.currentStreak} ${plural(summary.currentStreak, 'win')} in a row`
+          : summary.currentStreak < 0
+            ? `Now ${-summary.currentStreak} ${plural(-summary.currentStreak, 'loss', 'losses')} in a row`
+            : 'Wins and losses in a row',
+    },
   ];
+
+  const now = monthOf(todayKey());
+  const calendarRange = range === 'MONTH' || range === 'YEAR';
+  const step = (delta: number) => setAt((c) => clampMonth(range === 'YEAR' ? { year: c.year + delta, month: c.month } : shiftMonth(c, delta)));
+  const canNext = range === 'YEAR' ? at.year < now.year : at.year < now.year || at.month < now.month;
+  const canPrev = range === 'YEAR' ? at.year > Number(firstDate.slice(0, 4)) : monthFirst(at) > firstDate;
+  const picked: PeriodPick = range === 'YEAR' ? { year: at.year, month: null } : { year: at.year, month: at.month };
+  const onPick = (v: PeriodPick) => {
+    if (!v) return;
+    if (v.month === null) {
+      setRange('YEAR');
+      setAt((c) => clampMonth({ year: v.year, month: c.month }));
+    } else {
+      setRange('MONTH');
+      setAt({ year: v.year, month: v.month });
+    }
+  };
 
   return (
     <ScrollView style={styles.screen} refreshControl={refresh} contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
       <Glow />
       <View style={styles.gutter}>
         <Card glass style={styles.hero}>
-          <Txt variant="small">Net P&L, {rangeInfo.description}</Txt>
+          <Txt variant="small">Net P&L, {description}</Txt>
           <Pnl value={summary.net} size={heroSize} weight="heavy" animate dimCents style={styles.heroFigure} />
           <Txt variant="small">
             {summary.trades === 0
@@ -99,6 +148,28 @@ export default function OverviewScreen() {
         </Card>
 
         <Segmented options={RANGES} value={range} onChange={setRange} style={styles.range} />
+        {calendarRange && (
+          <PeriodStepper
+            label={range === 'YEAR' ? String(at.year) : describeRange('MONTH', at)}
+            onPrev={() => step(-1)}
+            onNext={() => step(1)}
+            canPrev={canPrev}
+            canNext={canNext}
+            onPressLabel={() => setPicking(true)}
+            prevLabel={range === 'YEAR' ? 'Previous year' : 'Previous month'}
+            nextLabel={range === 'YEAR' ? 'Next year' : 'Next month'}
+            style={styles.stepper}
+          />
+        )}
+        <PeriodSheet
+          visible={picking}
+          onClose={() => setPicking(false)}
+          value={picked}
+          onChange={onPick}
+          trades={trades}
+          title="Show a month or year"
+          allowYear
+        />
 
         <View style={styles.chart}>
           <EquityChart points={curve} />
@@ -130,7 +201,7 @@ export default function OverviewScreen() {
       {inRange.length > 0 && (
         <>
           <Txt variant="h3" style={[styles.gutter, styles.sectionTitle]}>
-            Breakdown, {rangeInfo.description}
+            Breakdown, {description}
           </Txt>
           <Breakdown trades={inRange} />
         </>
@@ -176,7 +247,7 @@ const styles = StyleSheet.create({
   action: {
     alignItems: 'center',
     gap: 6,
-    width: 64,
+    width: 56,
   },
   actionCircle: {
     width: 52,
@@ -191,6 +262,9 @@ const styles = StyleSheet.create({
   },
   range: {
     marginTop: Space.xl,
+  },
+  stepper: {
+    marginTop: Space.md,
   },
   chart: {
     marginTop: Space.lg,

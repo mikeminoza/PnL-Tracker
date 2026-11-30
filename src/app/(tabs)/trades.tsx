@@ -5,11 +5,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NoTrades } from '@/components/empty-state';
 import { SearchIcon } from '@/components/icons';
+import { PeriodPill, PeriodSheet, periodLabel, type PeriodPick } from '@/components/period-picker';
 import { useTradeRefresh } from '@/components/refresh';
 import { TradeRow } from '@/components/trade-row';
 import { Glow, Pnl, Txt } from '@/components/ui';
 import { formatDay, todayKey, addDays } from '@/lib/dates';
-import { netPnl, sortTrades, type Trade } from '@/lib/pnl';
+import { filterByPeriod, netPnl, sortTrades, type Trade } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
 import { Font, Size, Space, usePalette } from '@/lib/theme';
 
@@ -25,29 +26,35 @@ export default function TradesScreen() {
   const trades = useTrades((s) => s.trades);
   const refresh = useTradeRefresh();
   const [query, setQuery] = useState('');
+  const [period, setPeriod] = useState<PeriodPick>(null);
+  const [picking, setPicking] = useState(false);
 
-  const sections = useMemo<Section[]>(() => {
+  const { sections, count, net } = useMemo(() => {
     const q = query.trim().toUpperCase();
+    const inPeriod = period ? filterByPeriod(trades, period) : trades;
     const filtered = q
-      ? trades.filter(
+      ? inPeriod.filter(
           (t) =>
             t.symbol.includes(q) ||
             t.note.toUpperCase().includes(q) ||
             [...t.setups, ...t.mistakes].some((tag) => tag.toUpperCase().includes(q)),
         )
-      : trades;
+      : inPeriod;
     const out: Section[] = [];
+    let total = 0;
     for (const t of sortTrades(filtered)) {
+      const pnl = netPnl(t);
+      total += pnl;
       const last = out[out.length - 1];
       if (last && last.date === t.date) {
         last.data.push(t);
-        last.net += netPnl(t);
+        last.net += pnl;
       } else {
-        out.push({ date: t.date, net: netPnl(t), data: [t] });
+        out.push({ date: t.date, net: pnl, data: [t] });
       }
     }
-    return out;
-  }, [trades, query]);
+    return { sections: out, count: filtered.length, net: total };
+  }, [trades, query, period]);
 
   if (trades.length === 0) {
     return (
@@ -92,6 +99,25 @@ export default function TradesScreen() {
           style={[styles.searchInput, { color: p.ink }]}
         />
       </View>
+      <View style={styles.filterRow}>
+        <PeriodPill value={period} onPress={() => setPicking(true)} />
+        <View style={styles.filterTotal}>
+          <Txt variant="small">
+            {count} {count === 1 ? 'trade' : 'trades'}
+          </Txt>
+          {count > 0 && <Pnl value={net} size={Size.body} weight="medium" />}
+        </View>
+      </View>
+      <PeriodSheet
+        visible={picking}
+        onClose={() => setPicking(false)}
+        value={period}
+        onChange={setPeriod}
+        trades={trades}
+        title="Show trades from"
+        allowYear
+        allowAll
+      />
 
       <SectionList
         sections={sections}
@@ -108,7 +134,9 @@ export default function TradesScreen() {
         renderItem={({ item }) => <TradeRow trade={item} />}
         ListEmptyComponent={
           <Txt variant="body" style={[styles.noMatch, { color: p.muted }]}>
-            No trades match “{query.trim()}”.
+            {query.trim()
+              ? `No trades match “${query.trim()}”${period ? ` in ${periodLabel(period)}` : ''}.`
+              : `No trades in ${periodLabel(period)}.`}
           </Txt>
         }
       />
@@ -147,6 +175,19 @@ const styles = StyleSheet.create({
     fontFamily: Font.body,
     fontSize: Size.body,
     paddingVertical: Space.sm,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Space.md,
+    marginHorizontal: Space.gutter,
+    marginBottom: Space.xs,
+  },
+  filterTotal: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: Space.sm,
   },
   sectionHeader: {
     flexDirection: 'row',

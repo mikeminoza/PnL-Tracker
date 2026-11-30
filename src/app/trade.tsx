@@ -4,14 +4,26 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field, Input, Notice, confirmAction } from '@/components/form';
-import { ChevronIcon, CloseIcon } from '@/components/icons';
+import { ChevronIcon, CloseIcon, WarningIcon } from '@/components/icons';
 import { TagInput } from '@/components/tags';
 import { Button, Pnl, Segmented, Txt } from '@/components/ui';
 import { addDays, formatDay, isValidKey, todayKey, type DateKey } from '@/lib/dates';
 import { formatMoney, formatPnl, formatR, parseNumber } from '@/lib/format';
-import { grossPnl, netPnl, rMultiple, riskAmount, tagSuggestions, type Side, type TradeInput } from '@/lib/pnl';
-import { useTrades } from '@/lib/store';
-import { Font, Size, Space, usePalette } from '@/lib/theme';
+import {
+  TILT_LOSSES,
+  dayNet,
+  grossPnl,
+  lossStreakOn,
+  netPnl,
+  rMultiple,
+  riskAmount,
+  tagSuggestions,
+  type Side,
+  type Trade,
+  type TradeInput,
+} from '@/lib/pnl';
+import { useTrades, type Settings } from '@/lib/store';
+import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
 type FormState = {
   symbol: string;
@@ -130,8 +142,12 @@ export default function TradeScreen() {
         },
   );
   const [showErrors, setShowErrors] = useState(false);
+  const settings = useTrades((s) => s.settings);
+  const [tiltDismissed, setTiltDismissed] = useState(false);
+  // Worked out from the trades already saved, so it describes the day before this one is added.
+  const tilt = !params.id && !tiltDismissed && form.date === today ? tiltReason(trades, today, settings) : null;
 
-  const set = <K extends keyof FormState>(key: K) => (value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const set =<K extends keyof FormState>(key: K) => (value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   const origin: Origin = existing
     ? { source: existing.source, externalId: existing.externalId, reportedPnl: existing.reportedPnl }
     : MANUAL;
@@ -183,6 +199,7 @@ export default function TradeScreen() {
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.gutter, { paddingBottom: insets.bottom + Space.xxl, gap: Space.lg }]}>
+        {tilt && <TiltBanner reason={tilt} onDismiss={() => setTiltDismissed(true)} />}
         {locked && (
           <Notice
             tone="info"
@@ -320,6 +337,39 @@ function Header({ title }: { title: string }) {
   );
 }
 
+/** Why to pause before trading again today, or null when there's no reason to. */
+function tiltReason(trades: Trade[], today: DateKey, settings: Settings): string | null {
+  const net = dayNet(trades, today);
+  const limit = settings.dailyLossLimit;
+  if (limit !== null && net <= -limit) return `You’re at ${formatPnl(net)} today, past your ${formatMoney(limit)} loss limit.`;
+  const run = lossStreakOn(trades, today);
+  if (run >= TILT_LOSSES) return `That’s ${run} losses in a row today.`;
+  return null;
+}
+
+/** A pause before logging more trades after the loss limit or a losing streak. Logging still works. */
+function TiltBanner({ reason, onDismiss }: { reason: string; onDismiss: () => void }) {
+  const p = usePalette();
+  return (
+    <View accessibilityRole="alert" style={[styles.tilt, { backgroundColor: alpha(p.warn, 0.1), borderColor: alpha(p.warn, 0.4) }]}>
+      <View style={styles.tiltHead}>
+        <WarningIcon color={p.warn} size={20} />
+        <Txt variant="bodyStrong" style={styles.flex}>
+          Time for a break?
+        </Txt>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={onDismiss} hitSlop={10}>
+          <Txt variant="smallStrong" color={p.muted}>
+            Got it
+          </Txt>
+        </Pressable>
+      </View>
+      <Txt variant="small" color={p.ink}>
+        {reason} Record this trade, then step away before you take another one. Runs like this are when revenge trades happen.
+      </Txt>
+    </View>
+  );
+}
+
 function ResultPanel({ input }: { input: TradeInput | null }) {
   const p = usePalette();
   const r = input ? rMultiple(input) : null;
@@ -431,6 +481,17 @@ const styles = StyleSheet.create({
   stepperLabel: {
     flex: 1,
     textAlign: 'center',
+  },
+  tilt: {
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    padding: Space.md,
+    gap: Space.xs + 2,
+  },
+  tiltHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.sm,
   },
   result: {
     borderRadius: 14,
