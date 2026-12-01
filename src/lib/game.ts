@@ -1,0 +1,526 @@
+import { addDays, todayKey, weekStart, type DateKey } from './dates';
+import { formatMoney, formatPnl } from './format';
+import { netPnl, streaks, type Trade } from './pnl';
+import { buildReport, reportPeriod } from './report';
+import type { JournalEntry, Settings } from './store';
+
+/**
+ * Levels, weekly challenges and badges.
+ *
+ * Everything here is worked out from trades, journal entries and limits, the same way the
+ * report card is, so it needs no tables of its own: it works offline, matches on every
+ * device, and counts history logged before the feature existed.
+ *
+ * Most XP rewards discipline (stops, plans, reviews, respecting the loss limit). Results count
+ * too, but less: a green week, a day at the daily goal, profit milestones. Losses never take XP
+ * away, and nothing rewards the number of trades, so nothing nudges anyone to trade more.
+ */
+
+// ---------------------------------------------------------------------------------------------
+// Levels
+
+// A month of steady journaling lands around level 5; the top takes most of a year.
+export const LEVELS = [
+  { xp: 0, title: 'Seed' },
+  { xp: 100, title: 'Sprout' },
+  { xp: 300, title: 'Seedling' },
+  { xp: 600, title: 'Sapling' },
+  { xp: 1000, title: 'Budding' },
+  { xp: 1500, title: 'Blooming' },
+  { xp: 2200, title: 'Flourishing' },
+  { xp: 3000, title: 'Evergreen' },
+  { xp: 4000, title: 'Golden' },
+  { xp: 5500, title: 'Legend' },
+] as const;
+
+export const MAX_LEVEL = LEVELS.length;
+
+export interface LevelInfo {
+  /** 1 to MAX_LEVEL. */
+  level: number;
+  title: string;
+  xp: number;
+  /** XP where this level starts, and where the next one does (null at the top). */
+  floor: number;
+  next: number | null;
+  /** How far through this level, 0 to 1 (1 at the top level). */
+  progress: number;
+}
+
+export function levelFor(xp: number): LevelInfo {
+  let i = 0;
+  while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1].xp) i++;
+  const floor = LEVELS[i].xp;
+  const next = i + 1 < LEVELS.length ? LEVELS[i + 1].xp : null;
+  return { level: i + 1, title: LEVELS[i].title, xp, floor, next, progress: next === null ? 1 : (xp - floor) / (next - floor) };
+}
+
+/** How grown the avatar's sprout is: 0 a tiny shoot … 5 a golden flower. */
+export function sproutStage(level: number): number {
+  if (level <= 1) return 0;
+  if (level === 2) return 1;
+  if (level <= 4) return 2;
+  if (level <= 6) return 3;
+  if (level <= 8) return 4;
+  return 5;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The avatar's look: one complete costume and a name. Each costume unlocks with a level or a
+// badge, and has its own signature move (drawn in components/costumes.tsx).
+
+export type Outfit =
+  | 'hoodie'
+  | 'astronaut'
+  | 'bunny'
+  | 'chef'
+  | 'detective'
+  | 'cowboy'
+  | 'scientist'
+  | 'pirate'
+  | 'ninja'
+  | 'rockstar'
+  | 'dino'
+  | 'wizard'
+  | 'viking'
+  | 'samurai'
+  | 'knight'
+  | 'hero'
+  | 'king'
+  | 'ghost'
+  | 'angel'
+  | 'banker';
+
+export interface Look {
+  outfit: Outfit;
+  /** What the mascot is called, shown on the progress screen. */
+  name: string;
+}
+
+export const NAME_MAX = 16;
+export const DEFAULT_LOOK: Look = { outfit: 'hoodie', name: 'Pip' };
+
+export type Unlock = { level: number } | { badge: BadgeId };
+
+/** Two costumes for most levels from 2 to 8, then the hero, the king, and three badge costumes. */
+export const OUTFITS: { id: Outfit; label: string; move: string; unlock: Unlock }[] = [
+  { id: 'hoodie', label: 'Hoodie', move: 'Waves hello', unlock: { level: 1 } },
+  { id: 'astronaut', label: 'Astronaut', move: 'Jetpack liftoff', unlock: { level: 2 } },
+  { id: 'bunny', label: 'Bunny', move: 'Hop hop', unlock: { level: 2 } },
+  { id: 'chef', label: 'Chef', move: 'Pancake flip', unlock: { level: 3 } },
+  { id: 'detective', label: 'Detective', move: 'Inspects for clues', unlock: { level: 3 } },
+  { id: 'cowboy', label: 'Cowboy', move: 'Lasso spin', unlock: { level: 4 } },
+  { id: 'scientist', label: 'Scientist', move: 'Bubbling experiment', unlock: { level: 4 } },
+  { id: 'pirate', label: 'Pirate', move: 'Ahoy with the cutlass', unlock: { level: 5 } },
+  { id: 'ninja', label: 'Ninja', move: 'Shuriken throw', unlock: { level: 5 } },
+  { id: 'rockstar', label: 'Rockstar', move: 'Guitar solo', unlock: { level: 6 } },
+  { id: 'dino', label: 'Dino', move: 'Mighty roar', unlock: { level: 6 } },
+  { id: 'wizard', label: 'Wizard', move: 'Casts a spell', unlock: { level: 7 } },
+  { id: 'viking', label: 'Viking', move: 'Raises a mug', unlock: { level: 7 } },
+  { id: 'samurai', label: 'Samurai', move: 'Sword slash', unlock: { level: 8 } },
+  { id: 'knight', label: 'Knight', move: 'Sword and shield', unlock: { level: 8 } },
+  { id: 'hero', label: 'Superhero', move: 'Flies up', unlock: { level: 9 } },
+  { id: 'king', label: 'King', move: 'Royal decree', unlock: { level: 10 } },
+  { id: 'ghost', label: 'Ghost', move: 'Boo!', unlock: { badge: 'journal-10' } },
+  { id: 'angel', label: 'Angel', move: 'Flaps its wings', unlock: { badge: 'perfect-week' } },
+  { id: 'banker', label: 'Banker', move: 'Makes it rain', unlock: { badge: 'profit-1k' } },
+];
+
+/** Looks saved before costumes existed named their outfits differently. */
+const LEGACY: Record<string, Outfit> = { space: 'astronaut', suit: 'banker', robe: 'wizard', armor: 'knight', gold: 'king' };
+
+/**
+ * A look read from somewhere untrusted (the account profile, an old cache). An unknown costume
+ * falls back to the hoodie, older outfit names map to their costume, and the name is tidied.
+ * Null if it isn't an object at all.
+ */
+export function toLook(v: unknown): Look | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const raw = typeof o.outfit === 'string' ? (LEGACY[o.outfit] ?? o.outfit) : undefined;
+  return {
+    outfit: OUTFITS.some((x) => x.id === raw) ? (raw as Outfit) : DEFAULT_LOOK.outfit,
+    name: cleanName(typeof o.name === 'string' ? o.name : ''),
+  };
+}
+
+export function cleanName(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) || DEFAULT_LOOK.name;
+}
+
+export const sameLook = (a: Look, b: Look) => a.outfit === b.outfit && a.name === b.name;
+
+export function isUnlocked(unlock: Unlock, level: number, earned: ReadonlySet<BadgeId>): boolean {
+  return 'level' in unlock ? level >= unlock.level : earned.has(unlock.badge);
+}
+
+export function unlockLabel(unlock: Unlock): string {
+  if ('level' in unlock) return `Level ${unlock.level}`;
+  return `Badge: ${BADGES.find((b) => b.id === unlock.badge)?.title ?? unlock.badge}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Weekly challenges: three a week, the same three for everyone in a given week
+
+export type ChallengeId = 'stops' | 'setups' | 'plans' | 'reviews' | 'limit' | 'noTilt' | 'lossNotes' | 'greenWeek' | 'goalDay';
+
+const CHALLENGES: Record<ChallengeId, { title: string; detail: string }> = {
+  stops: { title: 'Stop on every trade', detail: 'Set a stop loss on every trade this week, with at least 3 trades.' },
+  setups: { title: 'Name every setup', detail: 'Tag a setup on every trade this week, with at least 3 trades.' },
+  plans: { title: 'Plan ahead', detail: 'Write a pre-market plan in the journal on 3 days this week.' },
+  reviews: { title: 'Look back', detail: 'Write an end-of-day review in the journal on 3 days this week.' },
+  limit: { title: 'Respect the limit', detail: 'Stay inside your daily loss limit on every day you trade, at least 2 days.' },
+  noTilt: { title: 'No tilt', detail: 'Never take 3 losses in a row on one day, with at least 3 trades.' },
+  lossNotes: { title: 'Learn from losses', detail: 'Write a note on every losing trade this week, at least 2 of them.' },
+  greenWeek: { title: 'Green week', detail: 'Finish the week in profit, with at least 3 trades.' },
+  goalDay: { title: 'Hit your goal', detail: 'Reach your daily goal on at least one day this week.' },
+};
+
+const POOL: ChallengeId[] = ['stops', 'setups', 'plans', 'reviews', 'limit', 'noTilt', 'lossNotes', 'greenWeek', 'goalDay'];
+
+export const CHALLENGE_XP = 50;
+export const PERFECT_WEEK_XP = 50;
+export const PLAN_XP = 10;
+export const REVIEW_XP = 10;
+export const LIMIT_DAY_XP = 5;
+/** Results: a week that ends in profit (3+ trades), and each day the daily goal is reached. */
+export const GREEN_WEEK_XP = 20;
+export const GOAL_DAY_XP = 10;
+export const BADGE_XP = 50;
+
+export interface Challenge {
+  id: ChallengeId;
+  title: string;
+  detail: string;
+  done: boolean;
+  /** False when it can't be played, e.g. "Respect the limit" with no loss limit set. */
+  available: boolean;
+  /** 0 to 1, for a progress bar. */
+  progress: number;
+  /** Where it stands, e.g. "2 of 3 days". */
+  label: string;
+}
+
+/** Small deterministic PRNG, so a week's challenges are always the same three. */
+function seeded(text: string) {
+  let seed = 0;
+  for (let i = 0; i < text.length; i++) seed = (Math.imul(seed, 31) + text.charCodeAt(i)) | 0;
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The three challenges for the week that starts on `monday`. */
+export function challengesFor(monday: DateKey): ChallengeId[] {
+  const rand = seeded(monday);
+  const pool = [...POOL];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, 3);
+}
+
+interface WeekData {
+  trades: Trade[];
+  /** Journal entries in the week, up to today. */
+  entries: JournalEntry[];
+  limit: number | null;
+  goal: number | null;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+const needs = (have: number, min: number, what: string) => (have < min ? ` (needs ${min} ${what})` : '');
+
+function evaluate(id: ChallengeId, w: WeekData): Omit<Challenge, 'id' | 'title' | 'detail'> {
+  const n = w.trades.length;
+  switch (id) {
+    case 'stops':
+    case 'setups': {
+      const hit = w.trades.filter((t) => (id === 'stops' ? t.stopPrice !== null : t.setups.length > 0)).length;
+      return {
+        done: n >= 3 && hit === n,
+        available: true,
+        progress: n ? hit / Math.max(n, 3) : 0,
+        label: n === 0 ? 'No trades yet this week' : `${hit} of ${n} with ${id === 'stops' ? 'a stop' : 'a setup'}${needs(n, 3, 'trades')}`,
+      };
+    }
+    case 'plans':
+    case 'reviews': {
+      const hit = w.entries.filter((e) => !!(id === 'plans' ? e.plan : e.review)).length;
+      return { done: hit >= 3, available: true, progress: Math.min(hit, 3) / 3, label: `${Math.min(hit, 3)} of 3 days` };
+    }
+    case 'limit': {
+      if (!w.limit) return { done: false, available: false, progress: 0, label: 'Set a daily loss limit in Account to play this one' };
+      const limit = w.limit;
+      const days = dayNets(w.trades);
+      const inside = days.filter((net) => net > -limit).length;
+      return {
+        done: days.length >= 2 && inside === days.length,
+        available: true,
+        progress: days.length ? inside / Math.max(days.length, 2) : 0,
+        label: days.length === 0 ? 'No trading days yet this week' : `${inside} of ${days.length} ${plural(days.length, 'day')} inside the limit${needs(days.length, 2, 'trading days')}`,
+      };
+    }
+    case 'noTilt': {
+      const worst = worstLossRun(w.trades);
+      if (worst >= 3) return { done: false, available: true, progress: 0, label: `Had ${worst} losses in a row on one day` };
+      return {
+        done: n >= 3,
+        available: true,
+        progress: Math.min(n, 3) / 3,
+        label: n === 0 ? 'No trades yet this week' : `${n} ${plural(n, 'trade')}, no 3-loss runs${needs(n, 3, 'trades')}`,
+      };
+    }
+    case 'greenWeek': {
+      const net = w.trades.reduce((sum, t) => sum + netPnl(t), 0);
+      return {
+        done: n >= 3 && net > 0,
+        available: true,
+        progress: n === 0 ? 0 : net > 0 ? Math.min(n, 3) / 3 : 0.1,
+        label: n === 0 ? 'No trades yet this week' : `${formatPnl(net)} this week${needs(n, 3, 'trades')}`,
+      };
+    }
+    case 'goalDay': {
+      if (!w.goal) return { done: false, available: false, progress: 0, label: 'Set a daily goal in Account to play this one' };
+      const best = Math.max(0, ...dayNets(w.trades));
+      return {
+        done: best >= w.goal,
+        available: true,
+        progress: Math.min(1, best / w.goal),
+        label: best >= w.goal ? `Hit it: ${formatPnl(best)}` : `Best day ${formatPnl(best)} of ${formatMoney(w.goal)}`,
+      };
+    }
+    case 'lossNotes': {
+      const losers = w.trades.filter((t) => netPnl(t) < 0);
+      const noted = losers.filter((t) => t.note.trim() !== '').length;
+      return {
+        done: losers.length >= 2 && noted === losers.length,
+        available: true,
+        progress: losers.length ? noted / Math.max(losers.length, 2) : 0,
+        label: losers.length === 0 ? 'No losing trades yet this week' : `${noted} of ${losers.length} with a note${needs(losers.length, 2, 'losing trades')}`,
+      };
+    }
+  }
+}
+
+function dayNets(trades: Trade[]): number[] {
+  const byDay = new Map<DateKey, number>();
+  for (const t of trades) byDay.set(t.date, (byDay.get(t.date) ?? 0) + netPnl(t));
+  return [...byDay.values()];
+}
+
+/** The longest run of losses inside any single day. */
+function worstLossRun(trades: Trade[]): number {
+  const byDay = new Map<DateKey, Trade[]>();
+  for (const t of trades) byDay.set(t.date, [...(byDay.get(t.date) ?? []), t]);
+  let worst = 0;
+  for (const day of byDay.values()) worst = Math.max(worst, streaks(day).longestLoss);
+  return worst;
+}
+
+function weekChallenges(monday: DateKey, w: WeekData): Challenge[] {
+  return challengesFor(monday).map((id) => ({ id, ...CHALLENGES[id], ...evaluate(id, w) }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Badges: one-off milestones
+
+export type BadgeId =
+  | 'first-trade'
+  | 'journal-10'
+  | 'plan-streak-5'
+  | 'perfect-week'
+  | 'challenges-10'
+  | 'grade-a'
+  | 'stops-50'
+  | 'limit-20'
+  | 'trades-100'
+  | 'journal-50'
+  | 'profit-1k'
+  | 'profit-10k'
+  | 'profit-100k';
+
+/** `money` badges count dollars of all-time net P&L rather than a number of things. */
+export const BADGES: { id: BadgeId; title: string; detail: string; target: number; money?: boolean }[] = [
+  { id: 'first-trade', title: 'First entry', detail: 'Log your first trade.', target: 1 },
+  { id: 'journal-10', title: 'Dear diary', detail: 'Write in the journal on 10 days.', target: 10 },
+  { id: 'plan-streak-5', title: 'Prepared', detail: 'Write a pre-market plan on 5 trading days in a row.', target: 5 },
+  { id: 'perfect-week', title: 'Perfect week', detail: 'Finish all 3 challenges in one week.', target: 1 },
+  { id: 'challenges-10', title: 'Challenger', detail: 'Finish 10 weekly challenges.', target: 10 },
+  { id: 'grade-a', title: 'Straight A', detail: 'Get an A for discipline in a week with at least 3 trades.', target: 1 },
+  { id: 'stops-50', title: 'Safety first', detail: 'Set a stop on 50 trades in a row.', target: 50 },
+  { id: 'limit-20', title: 'Iron discipline', detail: 'Stay inside your loss limit on 20 trading days in a row.', target: 20 },
+  { id: 'trades-100', title: 'Centurion', detail: 'Journal 100 trades.', target: 100 },
+  { id: 'journal-50', title: 'Habit formed', detail: 'Write in the journal on 50 days.', target: 50 },
+  { id: 'profit-1k', title: 'In the green', detail: 'Reach +$1,000 net P&L, all time.', target: 1_000, money: true },
+  { id: 'profit-10k', title: 'Five figures', detail: 'Reach +$10,000 net P&L, all time.', target: 10_000, money: true },
+  { id: 'profit-100k', title: 'Six figures', detail: 'Reach +$100,000 net P&L, all time.', target: 100_000, money: true },
+];
+
+export interface Badge {
+  id: BadgeId;
+  title: string;
+  detail: string;
+  earned: boolean;
+  /** Best so far toward the target, capped at the target (never below zero). */
+  count: number;
+  target: number;
+  money?: boolean;
+}
+
+function totalNet(trades: Trade[]): number {
+  return trades.reduce((sum, t) => sum + netPnl(t), 0);
+}
+
+/** The longest run of consecutive items that pass `test`. */
+function longestRun<T>(items: T[], test: (item: T) => boolean): number {
+  let run = 0;
+  let best = 0;
+  for (const item of items) {
+    run = test(item) ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Everything together
+
+export interface GameState {
+  xp: number;
+  level: LevelInfo;
+  /** This week's challenges. */
+  week: { start: DateKey; end: DateKey; challenges: Challenge[] };
+  badges: Badge[];
+  earned: ReadonlySet<BadgeId>;
+  /** Where the XP came from, for the progress screen. */
+  sources: { label: string; xp: number }[];
+  challengesDone: number;
+}
+
+let cache: { args: unknown[]; state: GameState } | null = null;
+
+/**
+ * The whole game state. Screens call this with the store's arrays, so the last result is
+ * cached by identity: the Overview, the progress screen and the level-up check share one run.
+ */
+export function computeGame(trades: Trade[], journal: Record<DateKey, JournalEntry>, settings: Settings, today: DateKey = todayKey()): GameState {
+  const args = [trades, journal, settings, today];
+  if (cache && cache.args.every((a, i) => a === args[i])) return cache.state;
+  const state = compute(trades, journal, settings, today);
+  cache = { args, state };
+  return state;
+}
+
+function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings: Settings, today: DateKey): GameState {
+  const trades = all.filter((t) => t.date <= today);
+  const entries = Object.values(journal).filter((e) => e.day <= today && (e.plan || e.review));
+  const limit = settings.dailyLossLimit;
+  const goal = settings.dailyGoal;
+
+  // Group by week (Monday start).
+  const thisWeek = weekStart(today);
+  const weeks = new Map<DateKey, WeekData>([[thisWeek, { trades: [], entries: [], limit, goal }]]);
+  const weekOf = (day: DateKey) => {
+    const key = weekStart(day);
+    let w = weeks.get(key);
+    if (!w) weeks.set(key, (w = { trades: [], entries: [], limit, goal }));
+    return w;
+  };
+  for (const t of trades) weekOf(t.date).trades.push(t);
+  for (const e of entries) weekOf(e.day).entries.push(e);
+
+  let challengesDone = 0;
+  let perfectWeeks = 0;
+  let aWeeks = 0;
+  let greenWeeks = 0;
+  let current: Challenge[] = [];
+  for (const [monday, w] of weeks) {
+    const list = weekChallenges(monday, w);
+    const done = list.filter((c) => c.done).length;
+    challengesDone += done;
+    if (done === list.length) perfectWeeks++;
+    if (monday === thisWeek) current = list;
+    if (w.trades.length >= 3 && w.trades.reduce((sum, t) => sum + netPnl(t), 0) > 0) greenWeeks++;
+    if (w.trades.length >= 3 && buildReport(w.trades, reportPeriod('week', monday), journal, settings).grade === 'A') aWeeks++;
+  }
+
+  // Trading days in order, with their net, for the runs.
+  const days = new Map<DateKey, number>();
+  for (const t of trades) days.set(t.date, (days.get(t.date) ?? 0) + netPnl(t));
+  const dayList = [...days.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const chronological = [...trades].sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date < b.date ? -1 : 1));
+  // All-time net P&L for the profit badges, never below zero for their progress counters.
+  const profit = Math.max(0, totalNet(trades));
+
+  const counts: Record<BadgeId, number> = {
+    'first-trade': trades.length,
+    'journal-10': entries.length,
+    'plan-streak-5': longestRun(dayList, ([day]) => !!journal[day]?.plan),
+    'perfect-week': perfectWeeks,
+    'challenges-10': challengesDone,
+    'grade-a': aWeeks,
+    'stops-50': longestRun(chronological, (t) => t.stopPrice !== null),
+    'limit-20': limit ? longestRun(dayList, ([, net]) => net > -limit) : 0,
+    'trades-100': trades.length,
+    'journal-50': entries.length,
+    'profit-1k': profit,
+    'profit-10k': profit,
+    'profit-100k': profit,
+  };
+  const badges: Badge[] = BADGES.map((b) => ({ ...b, count: Math.min(counts[b.id], b.target), earned: counts[b.id] >= b.target }));
+  const earned = new Set(badges.filter((b) => b.earned).map((b) => b.id));
+
+  const plans = entries.filter((e) => e.plan).length;
+  const reviews = entries.filter((e) => e.review).length;
+  const limitDays = limit ? dayList.filter(([, net]) => net > -limit).length : 0;
+  const goalDays = goal ? dayList.filter(([, net]) => net >= goal).length : 0;
+  const sources = [
+    { label: `${challengesDone} ${plural(challengesDone, 'challenge')} finished`, xp: challengesDone * CHALLENGE_XP },
+    { label: `${perfectWeeks} perfect ${plural(perfectWeeks, 'week')}`, xp: perfectWeeks * PERFECT_WEEK_XP },
+    { label: `${plans} pre-market ${plural(plans, 'plan')}`, xp: plans * PLAN_XP },
+    { label: `${reviews} end-of-day ${plural(reviews, 'review')}`, xp: reviews * REVIEW_XP },
+    { label: `${limitDays} ${plural(limitDays, 'day')} inside your loss limit`, xp: limitDays * LIMIT_DAY_XP },
+    { label: `${greenWeeks} green ${plural(greenWeeks, 'week')}`, xp: greenWeeks * GREEN_WEEK_XP },
+    { label: `${goalDays} ${plural(goalDays, 'day')} at your daily goal`, xp: goalDays * GOAL_DAY_XP },
+    { label: `${earned.size} ${plural(earned.size, 'badge')}`, xp: earned.size * BADGE_XP },
+  ];
+  const xp = sources.reduce((sum, s) => sum + s.xp, 0);
+
+  return {
+    xp,
+    level: levelFor(xp),
+    week: { start: thisWeek, end: addDays(thisWeek, 6), challenges: current },
+    badges,
+    earned,
+    sources,
+    challengesDone,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The avatar's mood follows today
+
+export type Mood = 'happy' | 'calm' | 'worried' | 'excited' | 'focused' | 'sleepy';
+
+/** Days without a trade or a journal entry before the avatar starts to doze. */
+export const SLEEPY_AFTER_DAYS = 7;
+
+/**
+ * Worried after the loss limit or a losing run, excited at the daily goal, happy on a green day,
+ * focused on a red one, sleepy after a week away, and calm otherwise. `idleDays` is how long since
+ * the last trade or journal entry, or null for a brand-new account.
+ */
+export function moodFor(todayNet: number, todayCount: number, settings: Settings, lossRun: number, tiltAt: number, idleDays: number | null = null): Mood {
+  const { dailyGoal, dailyLossLimit } = settings;
+  if ((dailyLossLimit !== null && todayNet <= -dailyLossLimit) || lossRun >= tiltAt) return 'worried';
+  if (dailyGoal !== null && todayNet >= dailyGoal) return 'excited';
+  if (todayCount > 0 && todayNet > 0) return 'happy';
+  if (todayCount > 0 && todayNet < 0) return 'focused';
+  if (idleDays !== null && idleDays >= SLEEPY_AFTER_DAYS) return 'sleepy';
+  return 'calm';
+}

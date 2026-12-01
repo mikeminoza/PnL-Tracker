@@ -2,9 +2,11 @@ import { router } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { useAuth } from '@/lib/auth';
+import { useAvatar, useGame } from '@/lib/avatar';
 import { useTrades } from '@/lib/store';
 import { Space, usePalette } from '@/lib/theme';
 
+import { Mascot, tierFor } from './mascot';
 import { Button, Txt } from './ui';
 
 /**
@@ -45,9 +47,12 @@ export function NoTrades({ title, body }: { title: string; body: string }) {
 
 function EmptyState({ title, body }: { title: string; body: string }) {
   const loadSample = useTrades((s) => s.loadSample);
+  const look = useAvatar((s) => s.look);
+  const { level } = useGame();
 
   return (
     <View style={styles.wrap}>
+      <Mascot look={look} level={level.level} mood="happy" pose="wave" size={104} animate interactive glow={tierFor(level.level).glow} style={styles.mascot} />
       <Txt variant="h2">{title}</Txt>
       <Txt variant="body" style={styles.body}>
         {body}
@@ -67,6 +72,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.gutter,
     paddingTop: Space.xxl,
     gap: Space.sm,
+  },
+  mascot: {
+    marginBottom: Space.md,
   },
   center: {
     flex: 1,

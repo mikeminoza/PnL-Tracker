@@ -4,6 +4,7 @@ import { Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field, Input, Notice, confirmAction } from '@/components/form';
+import { LevelHeader } from '@/components/game-cards';
 import { Button, Card, Glow, Rule, Txt } from '@/components/ui';
 import { deleteAccount, signOut, useAuth } from '@/lib/auth';
 import { friendlyError } from '@/lib/errors';
@@ -69,6 +70,14 @@ export default function AccountScreen() {
         <Rule style={styles.rule} />
         <Row label="Trades in your account" value={tradeCount.toLocaleString('en-US')} />
       </Card>
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        Avatar
+      </Txt>
+      <View style={[styles.gutter, styles.actions, { marginTop: 0 }]}>
+        <LevelHeader />
+        <Button label="Change outfit, see challenges and badges" kind="secondary" onPress={() => router.push('/progress')} />
+      </View>
 
       <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
         MetaTrader 5

@@ -6,9 +6,12 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { ConfirmHost } from '@/components/confirm';
+import { Intro } from '@/components/intro';
+import { LevelUpHost } from '@/components/level-up';
 import { LockScreen } from '@/components/lock-screen';
 import { SetupNeeded } from '@/components/setup-needed';
 import { startAuthListener, useAuth } from '@/lib/auth';
+import { syncAvatar, useAvatar } from '@/lib/avatar';
 import { startLockWatcher, useLock } from '@/lib/lock';
 import { configureNotifications } from '@/lib/notify';
 import { useTrades } from '@/lib/store';
@@ -27,7 +30,14 @@ export default function RootLayout() {
   const locked = useLock((s) => s.locked);
   const session = useAuth((s) => s.session);
   const authReady = useAuth((s) => s.ready);
+  const avatarReady = useAvatar((s) => s.hydrated);
   const [fontsLoaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
+
+  // Take the avatar saved on the account, or send this device's unsaved change, whenever the user loads or refreshes.
+  const user = session?.user ?? null;
+  useEffect(() => {
+    if (avatarReady) syncAvatar(user);
+  }, [avatarReady, user]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -40,7 +50,7 @@ export default function RootLayout() {
   useEffect(() => startLockWatcher(), []);
   useEffect(() => startUpdateWatcher(), []);
 
-  const ready = (fontsLoaded || !!fontError) && hydrated && lockReady && authReady;
+  const ready = (fontsLoaded || !!fontError) && hydrated && lockReady && authReady && avatarReady;
 
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();
@@ -67,6 +77,7 @@ export default function RootLayout() {
               <Stack.Screen name="import" options={{ presentation: 'modal' }} />
               <Stack.Screen name="mt5" options={{ presentation: 'modal' }} />
               <Stack.Screen name="report" options={{ presentation: 'modal' }} />
+              <Stack.Screen name="progress" options={{ presentation: 'modal' }} />
             </Stack.Protected>
             <Stack.Protected guard={!session}>
               <Stack.Screen name="sign-in" />
@@ -76,6 +87,13 @@ export default function RootLayout() {
             <Stack.Screen name="auth-callback" />
             <Stack.Screen name="reset-password" />
           </Stack>
+          {/* The opening animation and level-ups wait until the app is unlocked. */}
+          {session && !locked ? (
+            <>
+              <Intro />
+              <LevelUpHost />
+            </>
+          ) : null}
           {/* The lock only guards a signed-in app; the sign-in screen has nothing private on it. */}
           {locked && session ? <LockScreen /> : null}
           <ConfirmHost />

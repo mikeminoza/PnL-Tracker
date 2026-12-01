@@ -30,6 +30,29 @@ and the web.
 - **Tilt guard**: after 3 losses in a row on one day, or once today is past your loss limit, the Today card and the
   Log a trade screen suggest a break. On the phone, a notification fires the moment the third loss in a row is saved,
   once per day.
+- **Avatar, levels and challenges** (see [Levels and challenges](#levels-and-challenges) below):
+  - A short, chubby mascot in a space helmet, at the top of the Overview and on the empty screens. Its sprout
+    grows into a flower as you level up, and its face follows your day: calm with no trades yet, happy on a green day,
+    excited at your goal, focused on a red day, worried after the loss limit or a losing run, and sleepy after a week
+    away. It blinks, winks now and then when happy, and has starry eyes for level-ups.
+  - Four poses: standing, waving (the opening animation, empty screens, green days), cheering with both arms up
+    (level-ups, the daily goal) and scratching its helmet while it plans (no trades yet).
+  - 10 levels, from Seed to Legend. Most XP comes from discipline; green weeks, days at your goal and profit
+    milestones add some too. Losses never take XP away, and trading more earns nothing.
+  - A **rank badge** around the avatar that changes with level: Sprout, Bronze, Silver, Gold (with sparkles),
+    Diamond, and Legend (a slowly turning rainbow ring). The full figure stands in a glow of the same colour.
+  - A **speech bubble** on the Overview: one short line from your own day, most urgent first (the loss limit, a
+    losing run, the goal, a missing morning plan or evening review, how close the next level is, this week's
+    challenges).
+  - It has a name (Pip unless you rename it).
+  - Idle life: a squash-and-stretch bounce, a swaying sprout, blinks, glances and winks.
+  - Three **weekly challenges**, new every Monday, and 13 **badges**.
+  - **20 costumes**, each a complete set (outfit, hat, props, visor tint) with its own **signature move**. The move
+    plays when you tap the mascot, when you pick the costume, every few seconds while it's idle, and in the opening
+    animation. See [Costumes](#costumes) below.
+  - A short **opening animation** (the mascot pops in, its sprout grows, it does its costume's move) and a
+    celebration on each new level or badge. Both are skipped when the device's Reduce Motion setting is on, and a tap
+    skips the opening.
 - **CSV import**: works with any broker's export. Columns are matched by name and you can correct them. US and
   European dates and `$1,234.50`-style numbers are understood. Rows that match trades you already have are skipped, and
   rows that can't be read are listed with their line number.
@@ -73,6 +96,87 @@ R     = net ÷ risk
   checks: trades with a stop, trades with no mistake tagged, days inside your loss limit (only when a limit is set),
   and trading days with a written plan in the journal. A is 90% or more, B 80%, C 70%, D 60%, and F below that.
 - A trade with two setup tags counts under both in the setup breakdown.
+
+## Levels and challenges
+
+Everything is worked out from your trades, journal and loss limit (`src/lib/game.ts`), like the report card. There are
+no extra tables, it works offline, and history logged before the feature existed counts too.
+
+**XP**
+
+| For | XP |
+| --- | --- |
+| Each weekly challenge finished | 50 |
+| All three in one week (bonus) | 50 |
+| Each day with a pre-market plan in the journal | 10 |
+| Each day with an end-of-day review | 10 |
+| Each trading day inside your loss limit (when one is set) | 5 |
+| Each green week (net profit, at least 3 trades) | 20 |
+| Each day you reach your daily goal (when one is set) | 10 |
+| Each badge | 50 |
+
+Losses never subtract XP.
+
+**Levels**: Seed (0), Sprout (100), Seedling (300), Sapling (600), Budding (1,000), Blooming (1,500), Flourishing
+(2,200), Evergreen (3,000), Golden (4,000), Legend (5,500). A month of steady journaling lands around level 5.
+
+**Weekly challenges**: three a week, picked from this pool by the week's date, so everyone gets the same three and a
+week's challenges never change. They run Monday to Sunday and can still change until Sunday ends: logging a trade
+without a stop undoes "Stop on every trade".
+
+- Stop on every trade (at least 3 trades)
+- Name every setup (at least 3 trades)
+- Plan ahead: a pre-market plan on 3 days
+- Look back: an end-of-day review on 3 days
+- Respect the limit: inside the daily loss limit on every day you trade (at least 2 days; needs a limit set)
+- No tilt: never 3 losses in a row on one day (at least 3 trades)
+- Learn from losses: a note on every losing trade (at least 2)
+- Green week: finish the week in profit (at least 3 trades)
+- Hit your goal: reach the daily goal on at least one day (needs a goal set)
+
+**Badges**: First entry, Dear diary (journal on 10 days), Prepared (a plan on 5 trading days in a row), Perfect week,
+Challenger (10 challenges), Straight A (an A for discipline on a week's report card), Safety first (a stop on 50 trades
+in a row), Iron discipline (20 trading days in a row inside the loss limit), Centurion (100 trades), Habit formed
+(journal on 50 days), and three for all-time net P&L: In the green (+$1,000), Five figures (+$10,000) and Six figures
+(+$100,000).
+
+### Costumes
+
+One costume at a time, each a complete set with its own move (`src/components/costumes.tsx`). Tapping the mascot
+also makes it say the costume's line.
+
+| Costume | Signature move | Unlocks |
+| --- | --- | --- |
+| Hoodie | waves hello | from the start |
+| Astronaut | jetpack liftoff, smoke on the ground | level 2 |
+| Bunny | hop hop, ears flopping, with a carrot | level 2 |
+| Chef | flips a pancake in front of its face | level 3 |
+| Detective | inspects with a magnifier (a big magnified eye) | level 3 |
+| Cowboy | spins a lasso over the hat | level 4 |
+| Scientist | shakes a flask until it bubbles and goes poof | level 4 |
+| Pirate | rocks like a ship and raises the cutlass; the parrot flaps | level 5 |
+| Ninja | throws a spinning shuriken | level 5 |
+| Rockstar | guitar solo with music notes | level 6 |
+| Dino | roars with claws up, tail wagging | level 6 |
+| Wizard | casts a sparkle burst from the wand | level 7 |
+| Viking | raises the mug, foam flying | level 7 |
+| Samurai | draws the katana and slashes, with a slash trail | level 8 |
+| Knight | raises the sword behind the shield, with a gleam | level 8 |
+| Superhero | flies up fist first, cape fluttering | level 9 |
+| King | raises the scepter in a sparkle burst | level 10 |
+| Ghost | floats up, arms out: "Boo!" | badge: Dear diary |
+| Angel | flaps its wings and rises, feathers drifting | badge: Perfect week |
+| Banker | tosses coins and bills into the air | badge: In the green (+$1,000) |
+
+Moves are keyframed over `a` = 0 → 1 (arm angles, body shift, tilt and scale, plus effects like the slash trail),
+using the helpers in `src/components/mascot-kit.tsx`. During a move the arms come in front of the helmet so props held
+up stay in view, and the full figure has headroom above it for moves that rise.
+
+**The avatar's look** (costume and name) is saved on the Supabase account's profile (`user_metadata.pnl_avatar`), so
+it follows you to every device without a table or a migration. Looks saved before costumes existed map to the
+nearest costume (a space suit becomes the astronaut, armor the knight, and so on). It saves on the phone first and uploads when it can. Which levels and
+badges have been celebrated is remembered per device; the first check on a device records where you are without a
+celebration.
 
 ## How data is stored and synced
 
@@ -250,12 +354,21 @@ src/
     import.tsx               CSV and MT5 report import (modal)
     mt5.tsx                  Connect MetaTrader 5: sync keys, EA download, setup steps (modal)
     report.tsx               Weekly / monthly report card and sharing (modal)
+    progress.tsx             Avatar, level and XP, weekly challenges, outfit, badges (modal)
   components/                UI pieces: charts, rows, tags, today card, breakdown, sync strip, lock screen,
                              month / year picker…
+    mascot.tsx               the avatar in SVG: faces, poses, sprout, rank badges, idle life, the move engine
+    costumes.tsx             the 20 costumes, their props and signature moves
+    mascot-kit.tsx           shared colours, path helpers, costume types and move easing
+    intro.tsx, level-up.tsx  opening animation and the level / badge celebration
+    game-cards.tsx           level header and this week's challenges for the Overview
   lib/
     store.ts                 offline-first data store and outbox sync with Supabase
     pnl.ts                   Trade type, P&L and R math, stats, drawdown, streaks, ranges, breakdowns, tags
     report.ts                report card periods, highlights, discipline grade, share text
+    game.ts                  levels, XP, weekly challenges, badges, costume unlocks, the avatar's mood
+    avatar.ts                the avatar's look (synced to the account profile), mood, speech line, celebrations
+    quips.ts                 what the avatar says in its speech bubble
     csv.ts                   CSV parsing, column matching, row → trade conversion
     mt5-report.ts            MT5 history reports (HTML, incl. UTF-16, and Excel) → trades
     mt5-ea.ts                the Expert Advisor's MQL5 source, filled in per download

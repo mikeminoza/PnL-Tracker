@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Breakdown } from '@/components/breakdown';
 import { NoTrades } from '@/components/empty-state';
 import { EquityChart } from '@/components/equity-chart';
-import { ImportIcon, JournalIcon, LinkIcon, PlusIcon, ReportIcon } from '@/components/icons';
+import { LevelHeader, WeekChallengesCard } from '@/components/game-cards';
+import { ImportIcon, JournalIcon, PlusIcon, ReportIcon } from '@/components/icons';
 import { PeriodSheet, PeriodStepper, type PeriodPick } from '@/components/period-picker';
 import { useTradeRefresh } from '@/components/refresh';
 import { TodayCard } from '@/components/today-card';
@@ -23,7 +24,6 @@ const ACTIONS: { label: string; href: Href; Icon: ComponentType<{ color: string;
   { label: 'Import', href: '/import', Icon: ImportIcon },
   { label: 'Journal', href: '/calendar', Icon: JournalIcon },
   { label: 'Report', href: '/report', Icon: ReportIcon },
-  { label: 'MT5', href: '/mt5', Icon: LinkIcon },
 ];
 
 /** Never past the current month: there's nothing to show in the future. */
@@ -127,6 +127,7 @@ export default function OverviewScreen() {
     <ScrollView style={styles.screen} refreshControl={refresh} contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
       <Glow />
       <View style={styles.gutter}>
+        <LevelHeader />
         <Card glass style={styles.hero}>
           <Txt variant="small">Net P&L, {description}</Txt>
           <Pnl value={summary.net} size={heroSize} weight="heavy" animate dimCents style={styles.heroFigure} />
@@ -176,6 +177,7 @@ export default function OverviewScreen() {
         </View>
 
         <TodayCard />
+        <WeekChallengesCard />
 
         <View style={styles.tiles}>
           {tiles.map((t) => (
@@ -247,7 +249,7 @@ const styles = StyleSheet.create({
   action: {
     alignItems: 'center',
     gap: 6,
-    width: 56,
+    width: 64,
   },
   actionCircle: {
     width: 52,
