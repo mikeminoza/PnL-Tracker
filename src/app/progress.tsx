@@ -43,6 +43,8 @@ function close() {
   else router.replace('/');
 }
 
+const openLevels = () => router.push('/levels');
+
 const MOODS: { mood: Mood; label: string }[] = [
   { mood: 'calm', label: 'No trades yet today' },
   { mood: 'happy', label: 'Green day' },
@@ -78,17 +80,27 @@ export default function ProgressScreen() {
           <Txt variant="small" color={p.ink} style={styles.center}>
             {costume.label} · {costume.move}
           </Txt>
-          <View style={[styles.levelChip, { backgroundColor: alpha(tier.chip, 0.14), borderColor: alpha(tier.chip, 0.5) }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${tier.name} rank, level ${level.level}, ${level.title}. See all levels and ranks`}
+            onPress={openLevels}
+            hitSlop={6}
+            style={[styles.levelChip, { backgroundColor: alpha(tier.chip, 0.14), borderColor: alpha(tier.chip, 0.5) }]}>
             <Txt variant="smallStrong" color={tier.chip}>
-              {tier.name} tier · Level {level.level} · {level.title}
+              {tier.name} rank · Level {level.level} · {level.title}
             </Txt>
-          </View>
+          </Pressable>
           <XpBar progress={level.progress} color={tier.chip} />
           <Txt variant="small" style={styles.center}>
             {level.next === null
               ? `${level.xp.toLocaleString('en-US')} XP. Top level reached.`
               : `${level.xp.toLocaleString('en-US')} of ${level.next.toLocaleString('en-US')} XP. ${(level.next - level.xp).toLocaleString('en-US')} more for ${nextTitle}.`}
           </Txt>
+          <Pressable accessibilityRole="link" onPress={openLevels} hitSlop={8}>
+            <Txt variant="smallStrong" color={tier.chip}>
+              See all levels & ranks ›
+            </Txt>
+          </Pressable>
           <Txt variant="tiny" style={styles.center}>
             Tap {look.name} to see the move.
           </Txt>

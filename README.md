@@ -121,6 +121,11 @@ Losses never subtract XP.
 **Levels**: Seed (0), Sprout (100), Seedling (300), Sapling (600), Budding (1,000), Blooming (1,500), Flourishing
 (2,200), Evergreen (3,000), Golden (4,000), Legend (5,500). A month of steady journaling lands around level 5.
 
+**Ranks**: Sprout (levels 1–2), Bronze (3–4), Silver (5–6), Gold (7–8, with sparkles), Diamond (9) and Legend (10, a
+rainbow ring that turns). The **Levels & ranks** screen (tap the rank chip or "See all levels & ranks" on the Progress
+screen) lists every rank and level with its XP, what's new there (a rank, a sprout stage, costumes), and where you
+are, with the XP still to go.
+
 **Weekly challenges**: three a week, picked for you from where last week was weakest. Each challenge scores by how
 much last week points at it: risk habits weigh most (a 3-loss run, days past the loss limit, trades without a stop),
 then journaling (losing trades without a note, trading days without a plan or review, untagged setups), then results
@@ -361,7 +366,8 @@ src/
     import.tsx               CSV and MT5 report import (modal)
     mt5.tsx                  Connect MetaTrader 5: sync keys, EA download, setup steps (modal)
     report.tsx               Weekly / monthly report card and sharing (modal)
-    progress.tsx             Avatar, level and XP, weekly challenges, outfit, badges (modal)
+    progress.tsx             Avatar, level and XP, costumes, weekly challenges, badges (modal)
+    levels.tsx               Levels & ranks: every rank and level, what each brings, where you are (modal)
   components/                UI pieces: charts, rows, tags, today card, breakdown, sync strip, lock screen,
                              month / year picker…
     mascot.tsx               the avatar in SVG: faces, poses, sprout, rank badges, idle life, the move engine
