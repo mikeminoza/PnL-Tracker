@@ -78,7 +78,7 @@ export function tierFor(level: number): Tier {
     return { name: 'Silver', ring: ['#FFFFFF', '#9AA3B5'], disc: ['#454B5A', '#171A21'], glow: '#C9D1DE', chip: '#E3E8F1', chipText: '#14171D', sparkle: false, legend: false };
   if (level >= 3)
     return { name: 'Bronze', ring: ['#F6C08F', '#A8662E'], disc: ['#56361C', '#1C1109'], glow: '#E09A5C', chip: '#EDAE73', chipText: '#24140A', sparkle: false, legend: false };
-  return { name: 'Sprout', ring: ['#8CF5C2', '#1FA866'], disc: ['#1D4A36', '#0B1A13'], glow: '#2FD27F', chip: '#2FD27F', chipText: '#062014', sparkle: false, legend: false };
+  return { name: 'Iron', ring: ['#B9C6D6', '#4A5668'], disc: ['#2C3440', '#0F1217'], glow: '#7C93B0', chip: '#9FB0C6', chipText: '#0F141B', sparkle: false, legend: false };
 }
 
 // ---------------------------------------------------------------------------------------------

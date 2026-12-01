@@ -39,9 +39,9 @@ and the web.
     away. It blinks, winks now and then when happy, and has starry eyes for level-ups.
   - Four poses: standing, waving (the opening animation, empty screens, green days), cheering with both arms up
     (level-ups, the daily goal) and scratching its helmet while it plans (no trades yet).
-  - 10 levels, from Seed to Legend. Most XP comes from discipline; green weeks, days at your goal and profit
+  - 10 levels, from Rookie to Legend. Most XP comes from discipline; green weeks, days at your goal and profit
     milestones add some too. Losses never take XP away, and trading more earns nothing.
-  - A **rank badge** around the avatar that changes with level: Sprout, Bronze, Silver, Gold (with sparkles),
+  - A **rank badge** around the avatar that changes with level: Iron, Bronze, Silver, Gold (with sparkles),
     Diamond, and Legend (a slowly turning rainbow ring). The full figure stands in a glow of the same colour.
   - A **speech bubble** on the Overview: one short line from your own day, most urgent first (the loss limit, a
     losing run, the goal, a missing morning plan or evening review, how close the next level is, this week's
@@ -120,10 +120,10 @@ no extra tables, it works offline, and history logged before the feature existed
 
 Losses never subtract XP.
 
-**Levels**: Seed (0), Sprout (100), Seedling (300), Sapling (600), Budding (1,000), Blooming (1,500), Flourishing
-(2,200), Evergreen (3,000), Golden (4,000), Legend (5,500). A month of steady journaling lands around level 5.
+**Levels**: Rookie (0), Apprentice (100), Trader (300), Pro (600), Veteran (1,000), Ace (1,500), Master (2,200),
+Grandmaster (3,000), Market Wizard (4,000), Legend (5,500). A month of steady journaling lands around level 5.
 
-**Ranks**: Sprout (levels 1–2), Bronze (3–4), Silver (5–6), Gold (7–8, with sparkles), Diamond (9) and Legend (10, a
+**Ranks**: Iron (levels 1–2), Bronze (3–4), Silver (5–6), Gold (7–8, with sparkles), Diamond (9) and Legend (10, a
 rainbow ring that turns). The **Levels & ranks** screen (tap the rank chip or "See all levels & ranks" on the Progress
 screen) lists every rank and level with its XP, what's new there (a rank, a sprout stage, costumes), and where you
 are, with the XP still to go.

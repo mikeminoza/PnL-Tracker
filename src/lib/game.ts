@@ -21,15 +21,15 @@ import type { JournalEntry, Settings } from './store';
 
 // A month of steady journaling lands around level 5; the top takes most of a year.
 export const LEVELS = [
-  { xp: 0, title: 'Seed' },
-  { xp: 100, title: 'Sprout' },
-  { xp: 300, title: 'Seedling' },
-  { xp: 600, title: 'Sapling' },
-  { xp: 1000, title: 'Budding' },
-  { xp: 1500, title: 'Blooming' },
-  { xp: 2200, title: 'Flourishing' },
-  { xp: 3000, title: 'Evergreen' },
-  { xp: 4000, title: 'Golden' },
+  { xp: 0, title: 'Rookie' },
+  { xp: 100, title: 'Apprentice' },
+  { xp: 300, title: 'Trader' },
+  { xp: 600, title: 'Pro' },
+  { xp: 1000, title: 'Veteran' },
+  { xp: 1500, title: 'Ace' },
+  { xp: 2200, title: 'Master' },
+  { xp: 3000, title: 'Grandmaster' },
+  { xp: 4000, title: 'Market Wizard' },
   { xp: 5500, title: 'Legend' },
 ] as const;
 

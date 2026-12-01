@@ -3,12 +3,13 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-import { BadgeIcon } from '@/components/badge-icons';
+import { BadgeIcon, badgeColor } from '@/components/badge-icons';
 import { MascotAvatar, tierFor, type Tier } from '@/components/mascot';
 import { ScreenHeader } from '@/components/screen-header';
 import { Card, Glow, Rule, Txt } from '@/components/ui';
 import { useAvatar, useGame, useMood } from '@/lib/avatar';
-import { BADGES, LEVELS, MAX_LEVEL, OUTFITS, sproutStage, type BadgeId } from '@/lib/game';
+import { formatMoney } from '@/lib/format';
+import { LEVELS, MAX_LEVEL, OUTFITS, sproutStage } from '@/lib/game';
 import { Radius, Space, alpha, usePalette } from '@/lib/theme';
 
 function close() {
@@ -20,7 +21,7 @@ const SPROUTS = ['a tiny shoot', 'two leaves', 'four leaves', 'a pink bud', 'a p
 
 /** What each rank's badge looks like. */
 const RANK_LOOKS: Record<string, string> = {
-  Sprout: 'A green ring. Where everyone starts.',
+  Iron: 'A steel-blue ring. Where everyone starts.',
   Bronze: 'A bronze ring and a warm glow.',
   Silver: 'A silver ring and a cool glow.',
   Gold: 'A gold ring with sparkles.',
@@ -123,25 +124,47 @@ export default function LevelsScreen() {
         <Txt variant="h3" style={styles.sectionTitle}>
           Costumes from badges
         </Txt>
+        <Txt variant="small">These three don’t come with a level. Earn the badge and the costume is yours.</Txt>
         <Card>
           {badgeCostumes.map((o, i) => {
-            const badge = 'badge' in o.unlock ? o.unlock.badge : null;
-            if (!badge) return null;
-            const earned = game.earned.has(badge);
+            const id = 'badge' in o.unlock ? o.unlock.badge : null;
+            const badge = id ? game.badges.find((b) => b.id === id) : undefined;
+            if (!id || !badge) return null;
+            const color = badgeColor(id);
+            const amount = (n: number) => (badge.money ? formatMoney(n) : fmt(n));
             return (
               <View key={o.id}>
                 {i > 0 && <Rule style={{ marginHorizontal: Space.lg }} />}
                 <View style={styles.badgeRow}>
-                  <BadgeIcon id={badge} earned={earned} size={30} />
-                  <View style={{ flex: 1 }}>
-                    <Txt variant="bodyStrong">{o.label}</Txt>
-                    <Txt variant="small">
-                      With the {badgeTitle(badge)} badge · {o.move}
+                  <BadgeIcon id={id} earned={badge.earned} size={34} />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={styles.levelTitle}>
+                      <Txt variant="bodyStrong">{o.label}</Txt>
+                      <Txt variant="tiny">{o.move}</Txt>
+                    </View>
+                    {badge.earned ? (
+                      <Txt variant="small" color={color}>
+                        Unlocked with your “{badge.title}” badge
+                      </Txt>
+                    ) : (
+                      <>
+                        {/* What to do first, then how far along, then the badge it comes from. */}
+                        <Txt variant="small" color={p.ink}>
+                          {badge.detail}
+                        </Txt>
+                        {badge.target > 1 && <Bar progress={badge.count / badge.target} color={color} />}
+                        <Txt variant="tiny">
+                          {badge.target > 1 ? `${amount(badge.count)} of ${amount(badge.target)} · ` : 'Not yet · '}
+                          “{badge.title}” badge
+                        </Txt>
+                      </>
+                    )}
+                  </View>
+                  <View style={[styles.chip, badge.earned ? { backgroundColor: alpha(p.gain, 0.14), borderColor: alpha(p.gain, 0.45) } : { borderColor: p.rule }]}>
+                    <Txt variant="tiny" color={badge.earned ? p.gain : p.muted}>
+                      {badge.earned ? 'Unlocked' : 'Locked'}
                     </Txt>
                   </View>
-                  <Txt variant="tiny" color={earned ? p.gain : p.muted}>
-                    {earned ? 'Unlocked' : 'Locked'}
-                  </Txt>
                 </View>
               </View>
             );
@@ -153,7 +176,6 @@ export default function LevelsScreen() {
   );
 }
 
-const badgeTitle = (id: BadgeId) => BADGES.find((b) => b.id === id)?.title ?? id;
 
 /** One level: its title and XP, what's new there, and whether you're past it, on it, or not there yet. */
 function LevelRow({ n }: { n: number }) {
