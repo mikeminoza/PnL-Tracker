@@ -6,9 +6,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { ConfirmHost } from '@/components/confirm';
-import { Intro } from '@/components/intro';
+import { Intro, useIntro } from '@/components/intro';
 import { LevelUpHost } from '@/components/level-up';
 import { LockScreen } from '@/components/lock-screen';
+import { OfflineHost } from '@/components/offline';
 import { SetupNeeded } from '@/components/setup-needed';
 import { startAuthListener, useAuth } from '@/lib/auth';
 import { syncAvatar, useAvatar } from '@/lib/avatar';
@@ -31,6 +32,7 @@ export default function RootLayout() {
   const session = useAuth((s) => s.session);
   const authReady = useAuth((s) => s.ready);
   const avatarReady = useAvatar((s) => s.hydrated);
+  const introPlaying = useIntro((s) => s.playing);
   const [fontsLoaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
 
   // Take the avatar saved on the account, or send this device's unsaved change, whenever the user loads or refreshes.
@@ -97,6 +99,8 @@ export default function RootLayout() {
           ) : null}
           {/* The lock only guards a signed-in app; the sign-in screen has nothing private on it. */}
           {locked && session ? <LockScreen /> : null}
+          {/* Signed in, it waits for the lock screen and the opening animation; signed out, it shows straight away. */}
+          <OfflineHost hold={!!session && (locked || introPlaying)} />
           <ConfirmHost />
         </>
       ) : (

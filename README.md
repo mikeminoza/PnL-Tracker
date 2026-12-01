@@ -12,6 +12,8 @@ and the web.
   **setup tags**, **mistake tags** and a note. Net P&L and R update live as you type.
 - **Works offline**: every change saves on the phone instantly and uploads in order when the connection returns. A
   strip above the tabs shows anything still waiting, and anything the server refused.
+  When the connection drops, a popup says what still works (and, signed out, that signing in needs the internet),
+  with **Try again** to re-check; it turns into a short “Back online” when the connection returns.
 - **Overview**:
   - A **Today** card showing today's P&L on a track from your daily loss limit to your daily goal.
   - Net P&L for the last 7 / 30 / 90 days, **any month**, **any year** or all time, with an equity curve. Month and
@@ -376,6 +378,7 @@ src/
     badge-icons.tsx          a medal per badge, in its own colour and symbol
     intro.tsx, level-up.tsx  opening animation and the level / badge celebration
     game-cards.tsx           level header and this week's challenges for the Overview
+    offline.tsx              the no-internet popup and its short 'Back online'
   lib/
     store.ts                 offline-first data store and outbox sync with Supabase
     pnl.ts                   Trade type, P&L and R math, stats, drawdown, streaks, ranges, breakdowns, tags
