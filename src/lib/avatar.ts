@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { fromKey, todayKey } from './dates';
-import { DEFAULT_LOOK, computeGame, moodFor, sameLook, toLook, type BadgeId, type GameState, type Look, type Mood } from './game';
+import { DEFAULT_LOOK, computeGame, moodFor, sameLook, toLook, type BadgeId, type GameState, type LockedWeek, type Look, type Mood } from './game';
 import { TILT_LOSSES, dayNet, lossStreakOn } from './pnl';
 import { quipFor } from './quips';
 import { useTrades } from './store';
@@ -15,7 +15,15 @@ export function useGame(): GameState {
   const trades = useTrades((s) => s.trades);
   const journal = useTrades((s) => s.journal);
   const settings = useTrades((s) => s.settings);
-  return computeGame(trades, journal, settings, todayKey());
+  const locked = useAvatar((s) => s.weekPicks);
+  return computeGame(trades, journal, settings, todayKey(), locked);
+}
+
+/** Keeps this week's challenges as first shown, so they stay put for the rest of the week. */
+export function lockWeekPicks(game: GameState) {
+  const current = useAvatar.getState().weekPicks;
+  if (current?.week === game.week.start) return;
+  useAvatar.setState({ weekPicks: { week: game.week.start, picks: game.week.picks } });
 }
 
 /** How the avatar feels about today: see moodFor. */
@@ -62,10 +70,10 @@ export function useQuip(): string {
 }
 
 /**
- * The avatar's look (hoodie colour and item), saved on this device at once and on the Supabase
+ * The avatar's look (costume and name), saved on this device at once and on the Supabase
  * account's profile (user metadata) in the background, so it follows the person to every device
  * without a table or a migration. Also remembers which level and badges this device has already
- * celebrated, so each one is shown once.
+ * celebrated, so each one is shown once, and this week's challenges as first shown.
  */
 
 const META_KEY = 'pnl_avatar';
@@ -78,19 +86,22 @@ interface AvatarState {
   /** Null until the first check, which records the current level and badges without a celebration. */
   seenLevel: number | null;
   seenBadges: BadgeId[] | null;
+  /** This week's challenges, locked the first time they're shown. */
+  weekPicks: LockedWeek | null;
   hydrated: boolean;
 }
 
 export const useAvatar = create<AvatarState>()(
   persist(
-    (): AvatarState => ({ ownerId: null, look: DEFAULT_LOOK, dirty: false, seenLevel: null, seenBadges: null, hydrated: false }),
+    (): AvatarState => ({ ownerId: null, look: DEFAULT_LOOK, dirty: false, seenLevel: null, seenBadges: null, weekPicks: null, hydrated: false }),
     {
       name: 'pnl-tracker/avatar',
       version: 1,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (s) => ({ ownerId: s.ownerId, look: s.look, dirty: s.dirty, seenLevel: s.seenLevel, seenBadges: s.seenBadges }),
-      // Looks cached before patterns, visors and names existed get the defaults for those.
-      onRehydrateStorage: () => (state) => useAvatar.setState({ hydrated: true, look: toLook(state?.look) ?? DEFAULT_LOOK }),
+      partialize: (s) => ({ ownerId: s.ownerId, look: s.look, dirty: s.dirty, seenLevel: s.seenLevel, seenBadges: s.seenBadges, weekPicks: s.weekPicks }),
+      // Older caches may hold an outdated look or no week picks; fill those in.
+      onRehydrateStorage: () => (state) =>
+        useAvatar.setState({ hydrated: true, look: toLook(state?.look) ?? DEFAULT_LOOK, weekPicks: state?.weekPicks ?? null }),
     },
   ),
 );
@@ -110,7 +121,7 @@ export function syncAvatar(user: User | null) {
   if (!user) return;
   const s = useAvatar.getState();
   if (s.ownerId !== user.id) {
-    useAvatar.setState({ ownerId: user.id, look: savedLook(user) ?? DEFAULT_LOOK, dirty: false, seenLevel: null, seenBadges: null });
+    useAvatar.setState({ ownerId: user.id, look: savedLook(user) ?? DEFAULT_LOOK, dirty: false, seenLevel: null, seenBadges: null, weekPicks: null });
     return;
   }
   if (s.dirty) {

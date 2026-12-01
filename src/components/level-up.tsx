@@ -3,11 +3,12 @@ import { useEffect, useMemo } from 'react';
 import { Modal, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAvatar, useGame } from '@/lib/avatar';
+import { lockWeekPicks, useAvatar, useGame } from '@/lib/avatar';
 import { BADGES, OUTFITS, isUnlocked, type BadgeId, type Look } from '@/lib/game';
 import { useTrades } from '@/lib/store';
 import { Radius, Space, alpha, usePalette } from '@/lib/theme';
 
+import { BadgeIcon, badgeColor } from './badge-icons';
 import { useIntro } from './intro';
 import { Mascot, tierFor } from './mascot';
 import { Button, Txt } from './ui';
@@ -35,6 +36,11 @@ export function LevelUpHost() {
   useEffect(() => {
     if (firstCheck) useAvatar.setState({ seenLevel: level, seenBadges: earned });
   }, [firstCheck, level, earned]);
+
+  // Once the account's data is in, keep this week's challenges as they are for the rest of the week.
+  useEffect(() => {
+    if (ready) lockWeekPicks(game);
+  }, [ready, game]);
 
   if (!ready || firstCheck || playing || seenLevel === null || seenBadges === null) return null;
 
@@ -82,7 +88,7 @@ function Celebration({
   subtitle: string;
   look: Look;
   level: number;
-  badges: { title: string; detail: string }[];
+  badges: { id: BadgeId; title: string; detail: string }[];
   unlocks: string[];
   onClose: () => void;
   onTryOn: () => void;
@@ -106,11 +112,14 @@ function Celebration({
           </Txt>
 
           {badges.map((b) => (
-            <View key={b.title} style={[styles.line, { backgroundColor: alpha('#F5C84A', 0.1) }]}>
-              <Txt variant="smallStrong" color="#F5C84A">
-                Badge: {b.title}
-              </Txt>
-              <Txt variant="small">{b.detail}</Txt>
+            <View key={b.id} style={[styles.line, styles.badgeLine, { backgroundColor: alpha(badgeColor(b.id), 0.12) }]}>
+              <BadgeIcon id={b.id} size={34} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Txt variant="smallStrong" color={badgeColor(b.id)}>
+                  Badge: {b.title}
+                </Txt>
+                <Txt variant="small">{b.detail}</Txt>
+              </View>
             </View>
           ))}
           {unlocks.length > 0 && (
@@ -163,6 +172,11 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     padding: Space.md,
     gap: 2,
+  },
+  badgeLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.md,
   },
   buttons: {
     flexDirection: 'row',

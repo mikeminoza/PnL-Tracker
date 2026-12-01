@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+import { BadgeIcon, badgeColor } from '@/components/badge-icons';
 import { Input } from '@/components/form';
 import { Mascot, MascotAvatar, poseFor, tierFor } from '@/components/mascot';
 import { ScreenHeader } from '@/components/screen-header';
@@ -12,6 +13,7 @@ import { setLook, useAvatar, useGame, useMood } from '@/lib/avatar';
 import { formatSpan } from '@/lib/dates';
 import { formatMoney } from '@/lib/format';
 import {
+  BADGES,
   BADGE_XP,
   CHALLENGE_XP,
   GOAL_DAY_XP,
@@ -119,7 +121,9 @@ export default function ProgressScreen() {
             <ChallengeRow key={c.id} challenge={c} first={i === 0} />
           ))}
         </Card>
-        <Txt variant="tiny">New challenges every Monday. Finish all three for a {PERFECT_WEEK_XP} XP bonus.</Txt>
+        <Txt variant="tiny">
+          New challenges every Monday, picked from where last week was weakest. Finish all three for a {PERFECT_WEEK_XP} XP bonus.
+        </Txt>
 
         <View style={styles.sectionHead}>
           <Txt variant="h3">Badges</Txt>
@@ -259,9 +263,13 @@ function OptionGrid<T extends string>({
                 style={[styles.option, { backgroundColor: isSelected ? alpha(p.gain, 0.12) : p.sunken, borderColor: isSelected ? p.gain : p.rule }]}>
                 <View style={[styles.optionPreview, { opacity: open ? 1 : 0.28 }]}>{preview(o.id, open)}</View>
                 {!open && <LockGlyph color={p.ink} />}
-                <Txt variant="tiny" color={isSelected ? p.gain : open ? p.ink : p.muted} numberOfLines={2} style={styles.center}>
-                  {open ? o.label : unlockLabel(o.unlock)}
-                </Txt>
+                {/* One line for every tile, so the grid stays even: a badge unlock shows its badge icon and name. */}
+                <View style={styles.optionLabel}>
+                  {!open && 'badge' in o.unlock && <BadgeIcon id={o.unlock.badge} earned={false} size={13} />}
+                  <Txt variant="tiny" color={isSelected ? p.gain : open ? p.ink : p.muted} numberOfLines={1} style={styles.optionText}>
+                    {open ? o.label : 'badge' in o.unlock ? badgeTitle(o.unlock.badge) : `Level ${o.unlock.level}`}
+                  </Txt>
+                </View>
               </Pressable>
             </View>
           );
@@ -287,6 +295,11 @@ function ChallengeRow({ challenge: c, first }: { challenge: Challenge; first: bo
           </Txt>
         </View>
         <Txt variant="small">{c.detail}</Txt>
+        {c.why && (
+          <Txt variant="tiny" color={p.warn}>
+            Picked for you: {c.why}
+          </Txt>
+        )}
         {c.available && (
           <View style={[styles.challengeTrack, { backgroundColor: p.sunken }]}>
             <View style={[styles.challengeFill, { width: `${c.progress * 100}%`, backgroundColor: c.done ? p.gain : p.accent }]} />
@@ -302,9 +315,10 @@ function ChallengeRow({ challenge: c, first }: { challenge: Challenge; first: bo
 
 function BadgeCard({ badge: b }: { badge: Badge }) {
   const p = usePalette();
+  const color = badgeColor(b.id);
   return (
-    <Card style={styles.badge}>
-      <Medal earned={b.earned} />
+    <Card style={[styles.badge, b.earned && { borderColor: alpha(color, 0.45) }]}>
+      <BadgeIcon id={b.id} earned={b.earned} size={40} />
       <Txt variant="bodyStrong" color={b.earned ? p.ink : p.muted} numberOfLines={1}>
         {b.title}
       </Txt>
@@ -312,29 +326,24 @@ function BadgeCard({ badge: b }: { badge: Badge }) {
         {b.detail}
       </Txt>
       {b.earned ? (
-        <Txt variant="tiny" color={p.gain}>
+        <Txt variant="tiny" color={color}>
           Earned · +{BADGE_XP} XP
         </Txt>
       ) : b.target > 1 ? (
-        <Txt variant="tiny" color={p.ink}>
-          {b.money ? `${formatMoney(b.count)} of ${formatMoney(b.target)}` : `${b.count} of ${b.target}`}
-        </Txt>
+        <View style={styles.badgeProgress}>
+          <View style={[styles.badgeTrack, { backgroundColor: p.sunken }]}>
+            <View style={[styles.badgeFill, { width: `${(b.count / b.target) * 100}%`, backgroundColor: color }]} />
+          </View>
+          <Txt variant="tiny" color={p.ink}>
+            {b.money ? `${formatMoney(b.count)} of ${formatMoney(b.target)}` : `${b.count} of ${b.target}`}
+          </Txt>
+        </View>
       ) : null}
     </Card>
   );
 }
 
-function Medal({ earned }: { earned: boolean }) {
-  const fill = earned ? '#F5C84A' : '#2A2A2F';
-  const star = earned ? '#FFF3C4' : '#4A4A53';
-  return (
-    <Svg width={34} height={38} viewBox="0 0 34 38">
-      <Path d="M10 22 L6 37 L12 33 L16 37 L17 24 Z M24 22 L28 37 L22 33 L18 37 L17 24 Z" fill={earned ? '#2FD27F' : '#232326'} />
-      <Circle cx={17} cy={15} r={13} fill={fill} stroke="#17171B" strokeWidth={1.5} />
-      <Path d="M17 7.5 L19.3 12.5 L24.6 13 L20.6 16.6 L21.8 21.9 L17 19.1 L12.2 21.9 L13.4 16.6 L9.4 13 L14.7 12.5 Z" fill={star} />
-    </Svg>
-  );
-}
+const badgeTitle = (id: BadgeId) => BADGES.find((b) => b.id === id)?.title ?? id;
 
 function CheckGlyph({ done }: { done: boolean }) {
   const p = usePalette();
@@ -479,6 +488,32 @@ const styles = StyleSheet.create({
     height: 72,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  optionLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    height: 16,
+    alignSelf: 'stretch',
+    paddingHorizontal: 2,
+  },
+  optionText: {
+    flexShrink: 1,
+    textAlign: 'center',
+  },
+  badgeProgress: {
+    gap: 4,
+    marginTop: 2,
+  },
+  badgeTrack: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  badgeFill: {
+    height: '100%',
+    borderRadius: 2,
   },
   badges: {
     flexDirection: 'row',

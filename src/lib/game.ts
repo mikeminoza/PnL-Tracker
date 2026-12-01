@@ -199,6 +199,14 @@ export interface Challenge {
   progress: number;
   /** Where it stands, e.g. "2 of 3 days". */
   label: string;
+  /** Why it was picked this week, when last week pointed at it, e.g. "3 of 8 trades last week had no stop." */
+  why: string | null;
+}
+
+/** One of a week's three challenges, with the reason it was chosen (if any). */
+export interface Pick {
+  id: ChallengeId;
+  why: string | null;
 }
 
 /** Small deterministic PRNG, so a week's challenges are always the same three. */
@@ -213,18 +221,76 @@ function seeded(text: string) {
   };
 }
 
-/** The three challenges for the week that starts on `monday`. */
-export function challengesFor(monday: DateKey): ChallengeId[] {
-  const rand = seeded(monday);
-  const pool = [...POOL];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+/**
+ * How strongly last week points at each challenge, 0 to 1, and why. Missing means no need.
+ * Risk habits weigh most (a losing run, the loss limit, stops), then journaling (notes on
+ * losses, plans, reviews, setups), then results (a red week, a missed goal).
+ */
+type Needs = Partial<Record<ChallengeId, { need: number; why: string }>>;
+
+/** The most the date's randomness adds to a challenge's score: enough to vary quiet weeks, too little to beat a real weak spot. */
+const JITTER = 0.2;
+
+function needsFrom(prev: WeekData | undefined, limit: number | null, goal: number | null): Needs {
+  const out: Needs = {};
+  if (!prev) return out;
+  const trades = prev.trades;
+  const n = trades.length;
+  if (n === 0) return out;
+  const tradesWord = `${plural(n, 'trade')} last week`;
+
+  const noStop = trades.filter((t) => t.stopPrice === null).length;
+  if (noStop) out.stops = { need: noStop / n, why: `${noStop} of ${n} ${tradesWord} had no stop.` };
+  const noSetup = trades.filter((t) => t.setups.length === 0).length;
+  if (noSetup) out.setups = { need: (noSetup / n) * 0.7, why: `${noSetup} of ${n} ${tradesWord} had no setup tagged.` };
+
+  const losers = trades.filter((t) => netPnl(t) < 0);
+  const bare = losers.filter((t) => t.note.trim() === '').length;
+  if (bare) out.lossNotes = { need: (bare / losers.length) * 0.8, why: `${bare} losing ${plural(bare, 'trade')} last week had no note.` };
+
+  const worst = worstLossRun(trades);
+  if (worst >= 3) out.noTilt = { need: 1, why: `Last week had ${worst} losses in a row on one day.` };
+  else if (worst === 2) out.noTilt = { need: 0.35, why: 'Last week had 2 losses in a row on one day.' };
+
+  const days = dayNets(trades);
+  if (limit) {
+    const over = days.filter((net) => net <= -limit).length;
+    if (over) out.limit = { need: 0.6 + (0.4 * over) / days.length, why: `Last week went past your loss limit on ${over} ${plural(over, 'day')}.` };
   }
-  return pool.slice(0, 3);
+  const net = trades.reduce((sum, t) => sum + netPnl(t), 0);
+  if (n >= 3 && net < 0) out.greenWeek = { need: 0.5, why: `Last week finished at ${formatPnl(net)}.` };
+  if (goal && !days.some((d) => d >= goal)) out.goalDay = { need: 0.3, why: `No day last week reached your ${formatMoney(goal)} goal.` };
+
+  // Journal habits, judged on the days that had trades.
+  const tradingDays = [...new Set(trades.map((t) => t.date))];
+  const missing = (field: 'plan' | 'review') => tradingDays.filter((d) => !prev.entries.some((e) => e.day === d && e[field])).length;
+  const noPlan = missing('plan');
+  if (noPlan) out.plans = { need: (noPlan / tradingDays.length) * 0.8, why: `${noPlan} of ${tradingDays.length} trading ${plural(tradingDays.length, 'day')} last week had no plan.` };
+  const noReview = missing('review');
+  if (noReview) out.reviews = { need: (noReview / tradingDays.length) * 0.7, why: `${noReview} of ${tradingDays.length} trading ${plural(tradingDays.length, 'day')} last week had no review.` };
+  return out;
 }
 
-interface WeekData {
+/**
+ * The three challenges for the week that starts on `monday`: the ones last week's trades and
+ * journal point at most, never last week's three again, and never one that can't be played
+ * (no loss limit or daily goal set). A little randomness seeded by the date breaks ties, so a
+ * clean week still gets a varied set. The same inputs always give the same three.
+ */
+export function pickChallenges(monday: DateKey, prev: WeekData | undefined, lastWeek: ChallengeId[], limit: number | null, goal: number | null): Pick[] {
+  const rand = seeded(monday);
+  const need = needsFrom(prev, limit, goal);
+  const playable = POOL.filter((id) => (id !== 'limit' || !!limit) && (id !== 'goalDay' || !!goal));
+  const fresh = playable.filter((id) => !lastWeek.includes(id));
+  const pool = fresh.length >= 3 ? fresh : playable;
+  return pool
+    .map((id) => ({ id, score: (need[id]?.need ?? 0) + rand() * JITTER }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ id }) => ({ id, why: need[id] && need[id].need >= 0.25 ? need[id].why : null }));
+}
+
+export interface WeekData {
   trades: Trade[];
   /** Journal entries in the week, up to today. */
   entries: JournalEntry[];
@@ -235,7 +301,7 @@ interface WeekData {
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 const needs = (have: number, min: number, what: string) => (have < min ? ` (needs ${min} ${what})` : '');
 
-function evaluate(id: ChallengeId, w: WeekData): Omit<Challenge, 'id' | 'title' | 'detail'> {
+function evaluate(id: ChallengeId, w: WeekData): Omit<Challenge, 'id' | 'title' | 'detail' | 'why'> {
   const n = w.trades.length;
   switch (id) {
     case 'stops':
@@ -280,7 +346,8 @@ function evaluate(id: ChallengeId, w: WeekData): Omit<Challenge, 'id' | 'title' 
       return {
         done: n >= 3 && net > 0,
         available: true,
-        progress: n === 0 ? 0 : net > 0 ? Math.min(n, 3) / 3 : 0.1,
+        // Empty until the week is in profit, so the bar never shows green on a red week.
+        progress: net > 0 ? Math.min(n, 3) / 3 : 0,
         label: n === 0 ? 'No trades yet this week' : `${formatPnl(net)} this week${needs(n, 3, 'trades')}`,
       };
     }
@@ -322,8 +389,8 @@ function worstLossRun(trades: Trade[]): number {
   return worst;
 }
 
-function weekChallenges(monday: DateKey, w: WeekData): Challenge[] {
-  return challengesFor(monday).map((id) => ({ id, ...CHALLENGES[id], ...evaluate(id, w) }));
+function weekChallenges(picks: Pick[], w: WeekData): Challenge[] {
+  return picks.map(({ id, why }) => ({ id, ...CHALLENGES[id], ...evaluate(id, w), why }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -393,8 +460,8 @@ function longestRun<T>(items: T[], test: (item: T) => boolean): number {
 export interface GameState {
   xp: number;
   level: LevelInfo;
-  /** This week's challenges. */
-  week: { start: DateKey; end: DateKey; challenges: Challenge[] };
+  /** This week's challenges, and the picks behind them (to lock for the rest of the week). */
+  week: { start: DateKey; end: DateKey; challenges: Challenge[]; picks: Pick[] };
   badges: Badge[];
   earned: ReadonlySet<BadgeId>;
   /** Where the XP came from, for the progress screen. */
@@ -404,19 +471,33 @@ export interface GameState {
 
 let cache: { args: unknown[]; state: GameState } | null = null;
 
+/** This week's three challenges as first shown, kept so they don't change mid-week. */
+export interface LockedWeek {
+  week: DateKey;
+  picks: Pick[];
+}
+
 /**
  * The whole game state. Screens call this with the store's arrays, so the last result is
  * cached by identity: the Overview, the progress screen and the level-up check share one run.
+ * `locked` holds this week's picks once they've been shown, so logging or editing last week's
+ * trades mid-week doesn't swap this week's challenges.
  */
-export function computeGame(trades: Trade[], journal: Record<DateKey, JournalEntry>, settings: Settings, today: DateKey = todayKey()): GameState {
-  const args = [trades, journal, settings, today];
+export function computeGame(
+  trades: Trade[],
+  journal: Record<DateKey, JournalEntry>,
+  settings: Settings,
+  today: DateKey = todayKey(),
+  locked: LockedWeek | null = null,
+): GameState {
+  const args = [trades, journal, settings, today, locked];
   if (cache && cache.args.every((a, i) => a === args[i])) return cache.state;
-  const state = compute(trades, journal, settings, today);
+  const state = compute(trades, journal, settings, today, locked);
   cache = { args, state };
   return state;
 }
 
-function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings: Settings, today: DateKey): GameState {
+function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings: Settings, today: DateKey, locked: LockedWeek | null): GameState {
   const trades = all.filter((t) => t.date <= today);
   const entries = Object.values(journal).filter((e) => e.day <= today && (e.plan || e.review));
   const limit = settings.dailyLossLimit;
@@ -439,8 +520,21 @@ function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings:
   let aWeeks = 0;
   let greenWeeks = 0;
   let current: Challenge[] = [];
-  for (const [monday, w] of weeks) {
-    const list = weekChallenges(monday, w);
+  let currentPicks: Pick[] = [];
+  // Walk every week from the first one with anything in it, so each week's picks can avoid the
+  // week before's (even across empty weeks). Each week's picks come from the week before's data.
+  const first = [...weeks.keys()].sort()[0] ?? thisWeek;
+  let lastWeek: ChallengeId[] = [];
+  for (let monday = first; monday <= thisWeek; monday = addDays(monday, 7)) {
+    const w = weeks.get(monday);
+    const picks =
+      monday === thisWeek && locked?.week === thisWeek
+        ? locked.picks
+        : pickChallenges(monday, weeks.get(addDays(monday, -7)), lastWeek, limit, goal);
+    lastWeek = picks.map((p) => p.id);
+    if (monday === thisWeek) currentPicks = picks;
+    if (!w) continue;
+    const list = weekChallenges(picks, w);
     const done = list.filter((c) => c.done).length;
     challengesDone += done;
     if (done === list.length) perfectWeeks++;
@@ -494,7 +588,7 @@ function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings:
   return {
     xp,
     level: levelFor(xp),
-    week: { start: thisWeek, end: addDays(thisWeek, 6), challenges: current },
+    week: { start: thisWeek, end: addDays(thisWeek, 6), challenges: current, picks: currentPicks },
     badges,
     earned,
     sources,

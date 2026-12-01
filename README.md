@@ -46,7 +46,8 @@ and the web.
     challenges).
   - It has a name (Pip unless you rename it).
   - Idle life: a squash-and-stretch bounce, a swaying sprout, blinks, glances and winks.
-  - Three **weekly challenges**, new every Monday, and 13 **badges**.
+  - Three **weekly challenges**, new every Monday, and 13 **badges**, each with its own medal: a notebook for
+    Dear diary, a shield for Safety first, a flame for Habit formed, a diamond for Six figures, and so on.
   - **20 costumes**, each a complete set (outfit, hat, props, visor tint) with its own **signature move**. The move
     plays when you tap the mascot, when you pick the costume, every few seconds while it's idle, and in the opening
     animation. See [Costumes](#costumes) below.
@@ -120,9 +121,15 @@ Losses never subtract XP.
 **Levels**: Seed (0), Sprout (100), Seedling (300), Sapling (600), Budding (1,000), Blooming (1,500), Flourishing
 (2,200), Evergreen (3,000), Golden (4,000), Legend (5,500). A month of steady journaling lands around level 5.
 
-**Weekly challenges**: three a week, picked from this pool by the week's date, so everyone gets the same three and a
-week's challenges never change. They run Monday to Sunday and can still change until Sunday ends: logging a trade
-without a stop undoes "Stop on every trade".
+**Weekly challenges**: three a week, picked for you from where last week was weakest. Each challenge scores by how
+much last week points at it: risk habits weigh most (a 3-loss run, days past the loss limit, trades without a stop),
+then journaling (losing trades without a note, trading days without a plan or review, untagged setups), then results
+(a red week, a missed goal). A little randomness seeded by the week's date breaks ties, so a clean week still gets a
+varied set. Last week's three never come straight back, and "Respect the limit" and "Hit your goal" only come up
+when a limit or goal is set. A targeted pick says why on the Progress screen ("Picked for you: 3 of 8 trades last
+week had no stop."). The three are locked the first time they're shown, so logging or editing last week's trades
+mid-week doesn't swap them. Challenges run Monday to Sunday and their progress is live until Sunday ends: logging a
+trade without a stop undoes "Stop on every trade".
 
 - Stop on every trade (at least 3 trades)
 - Name every setup (at least 3 trades)
@@ -360,6 +367,7 @@ src/
     mascot.tsx               the avatar in SVG: faces, poses, sprout, rank badges, idle life, the move engine
     costumes.tsx             the 20 costumes, their props and signature moves
     mascot-kit.tsx           shared colours, path helpers, costume types and move easing
+    badge-icons.tsx          a medal per badge, in its own colour and symbol
     intro.tsx, level-up.tsx  opening animation and the level / badge celebration
     game-cards.tsx           level header and this week's challenges for the Overview
   lib/
