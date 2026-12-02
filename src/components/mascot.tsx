@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
@@ -14,7 +14,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
-import { sproutStage, type Look } from '@/lib/game';
+import { sproutStage, type Look, type Outfit } from '@/lib/game';
+import { LITE_MOTION, useAppInFront } from '@/lib/motion';
 import { Font } from '@/lib/theme';
 
 import { COSTUMES } from './costumes';
@@ -120,22 +121,7 @@ export function poseFor(mood: Face): Pose {
 // ---------------------------------------------------------------------------------------------
 // The mascot
 
-export function Mascot({
-  look,
-  level,
-  mood = 'happy',
-  pose = 'stand',
-  variant = 'full',
-  size = 120,
-  animate = false,
-  interactive = false,
-  playKey,
-  idleMoves = true,
-  moveAt,
-  grow = 1,
-  glow,
-  style,
-}: {
+interface MascotProps {
   look: Look;
   level: number;
   mood?: Face;
@@ -144,7 +130,12 @@ export function Mascot({
   variant?: 'full' | 'head';
   /** Width in points. */
   size?: number;
-  /** Idle life: a bounce, a swaying sprout, blinks, winks, glances, waves, and the costume's move now and then. Skipped with Reduce Motion. */
+  /**
+   * Idle life: a bounce, a swaying sprout, blinks, winks, glances, waves, and the costume's move
+   * now and then. Skipped with Reduce Motion and while the app is in the background. Low-end
+   * phones keep the blinks and winks, and play the move only when tapped or a costume is picked
+   * (see LITE_MOTION). Screens pass false while they're hidden.
+   */
   animate?: boolean;
   /** Tapping plays the costume's move and it says its line. */
   interactive?: boolean;
@@ -159,10 +150,97 @@ export function Mascot({
   /** A soft light behind the full figure, usually the rank tier's colour. */
   glow?: string;
   style?: StyleProp<ViewStyle>;
-}) {
+}
+
+/**
+ * A figure that can't move (a costume preview, a list avatar, anything under Reduce Motion) is a
+ * plain memoized drawing without the animation machinery, so a screen full of them stays cheap
+ * and they only redraw when what they show changes. Anything that can move is the live figure.
+ */
+export const Mascot = memo(function Mascot(props: MascotProps) {
+  const reduce = useReducedMotion();
+  const { animate = false, interactive = false, playKey, grow = 1 } = props;
+  const still = !interactive && typeof grow === 'number' && (reduce || (!animate && playKey === undefined));
+  if (!still) return <LiveMascot {...props} />;
+  return (
+    <MascotStill
+      outfit={props.look.outfit}
+      level={props.level}
+      mood={props.mood}
+      pose={props.pose}
+      variant={props.variant}
+      size={props.size}
+      moveAt={props.moveAt}
+      grow={grow}
+      glow={props.glow}
+      style={props.style}
+    />
+  );
+});
+
+/** The whole figure as one drawing, at rest or frozen at `moveAt` of its move. Takes the outfit rather than the look, so a new look object with the same outfit doesn't redraw it. */
+const MascotStill = memo(function MascotStill({
+  outfit,
+  level,
+  mood = 'happy',
+  pose = 'stand',
+  variant = 'full',
+  size = 120,
+  moveAt,
+  grow,
+  glow,
+  style,
+}: Omit<MascotProps, 'look' | 'grow' | 'animate' | 'interactive' | 'playKey' | 'idleMoves'> & { outfit: Outfit; grow: number }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const full = variant === 'full';
+  const view = VIEW[variant];
+  const height = (size * view.h) / view.w;
+  const costume = COSTUMES[outfit];
+  const frozenAt = full && moveAt !== undefined ? moveAt : null;
+  const frame: MoveFrame = frozenAt !== null ? costume.move.frame(frozenAt) : {};
+  const face: Face = frozenAt !== null ? (costume.move.face ?? mood) : mood;
+  const [left, right] = armsFor(pose, costume, frame, false);
+  // Whole-body motion for a frozen move, pivoting at the feet.
+  const s = frame.scale ?? 1;
+  const transform =
+    frozenAt === null ? undefined : `translate(${frame.dx ?? 0} ${frame.dy ?? 0}) rotate(${frame.rot ?? 0} 60 138) translate(60 138) scale(${s}) translate(-60 -138)`;
+
+  return (
+    <View style={[{ width: size, height }, style]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Svg width={size} height={height} viewBox={box(view)}>
+        <BodyDefs uid={uid} costume={costume} full={full} />
+        {full && <Backdrop uid={uid} body={costume.body} glow={glow} />}
+        <G transform={transform}>
+          <Still uid={uid} costume={costume} full={full} face={face} glance={0} left={left} right={right} frontArm={frozenAt === null && pose === 'think'} a={frozenAt} />
+          <Sprout uid={uid} stage={sproutStage(level)} grow={grow} />
+        </G>
+      </Svg>
+    </View>
+  );
+});
+
+function LiveMascot({
+  look,
+  level,
+  mood = 'happy',
+  pose = 'stand',
+  variant = 'full',
+  size = 120,
+  animate = false,
+  interactive = false,
+  playKey,
+  idleMoves = true,
+  moveAt,
+  grow = 1,
+  glow,
+  style,
+}: MascotProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const reduce = useReducedMotion();
-  const live = animate && !reduce;
+  const inFront = useAppInFront();
+  const live = animate && !reduce && inFront;
+  // On a low-end phone the figure keeps still between moves: blinks, but no bounce, sway, waves or glances.
+  const lively = live && !LITE_MOTION;
   const full = variant === 'full';
   const view = VIEW[variant];
   const height = (size * view.h) / view.w;
@@ -176,14 +254,14 @@ export function Mascot({
   const sproutApart = layered || live || growing;
 
   const shift = useSharedValue<BodyShift>(NO_SHIFT);
-  const motion = useMove(layered && live, costume.move, playKey, layered && live && idleMoves ? 7500 : null, shift);
+  const motion = useMove(layered && live, costume.move, playKey, layered && lively && idleMoves ? 7500 : null, shift);
   const moving = frozenAt !== null || motion.moving;
   const frame: MoveFrame = frozenAt !== null ? costume.move.frame(frozenAt) : {};
 
   const [speech, setSpeech] = useState<string | null>(null);
-  const idle = useIdleFace(live && !moving, mood);
+  const idle = useIdleFace(live && !moving, mood, !LITE_MOTION);
   const face: Face | 'blink' = moving ? (costume.move.face ?? mood) : idle.face;
-  const waving = useWave(live && full && pose === 'wave' && !moving);
+  const waving = useWave(lively && full && pose === 'wave' && !moving);
 
   // Gentle squash-and-stretch bounce; a quicker bounce when cheering. Feet stay planted.
   const cheer = pose === 'cheer';
@@ -191,8 +269,8 @@ export function Mascot({
   useEffect(() => {
     cancelAnimation(bounce);
     bounce.set(0);
-    if (live && full) bounce.set(withRepeat(withTiming(1, { duration: cheer ? 620 : 2600, easing: Easing.linear }), -1));
-  }, [live, full, cheer, bounce]);
+    if (lively && full) bounce.set(withRepeat(withTiming(1, { duration: cheer ? 620 : 2600, easing: Easing.linear }), -1));
+  }, [lively, full, cheer, bounce]);
 
   // A quick pop whenever the mood changes.
   const pop = useSharedValue(1);
@@ -203,7 +281,7 @@ export function Mascot({
     if (live) pop.set(withSequence(withTiming(1.08, { duration: 110 }), withSpring(1, { damping: 8, stiffness: 220 })));
   }, [mood, live, pop]);
 
-  const bobbing = live && full;
+  const bobbing = lively && full;
   const bodyStyle = useAnimatedStyle(() => {
     const lift = bobbing ? (1 - Math.cos(bounce.get() * 2 * Math.PI)) / 2 : 0.5;
     const sy = 1 + (lift - 0.5) * (cheer ? 0.09 : 0.035);
@@ -218,11 +296,11 @@ export function Mascot({
   useEffect(() => {
     cancelAnimation(sway);
     sway.set(0);
-    if (live) {
+    if (lively) {
       const e = Easing.inOut(Easing.sin);
       sway.set(withRepeat(withSequence(withTiming(1, { duration: 1500, easing: e }), withTiming(-1, { duration: 1500, easing: e })), -1));
     }
-  }, [live, sway]);
+  }, [lively, sway]);
   // The sprout sways, and grows in for the opening animation, as a view, so neither redraws it.
   const sproutStyle = useAnimatedStyle(
     () => ({ transform: [{ rotate: `${sway.get() * 5}deg` }, { scale: typeof grow === 'number' ? grow : grow.get() }] }),
@@ -360,15 +438,17 @@ export function MascotAvatar({
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const tier = tierFor(level);
   const reduce = useReducedMotion();
+  const inFront = useAppInFront();
   const chip = Math.max(16, Math.round(size * 0.36));
   const inset = Math.max(2, size * 0.06);
 
   const spin = useSharedValue(0);
+  const spinning = tier.legend && !reduce && !LITE_MOTION && inFront;
   useEffect(() => {
     cancelAnimation(spin);
     spin.set(0);
-    if (tier.legend && !reduce) spin.set(withRepeat(withTiming(360, { duration: 6000, easing: Easing.linear }), -1));
-  }, [tier.legend, reduce, spin]);
+    if (spinning) spin.set(withRepeat(withTiming(360, { duration: 6000, easing: Easing.linear }), -1));
+  }, [spinning, spin]);
   const spinStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${spin.get()}deg` }] }));
 
   return (
@@ -462,6 +542,13 @@ class MoveClock {
 }
 
 /**
+ * Low-end phones draw a move every other frame at 60 Hz. Each drawn frame redraws the moving
+ * layers' whole pictures (on Android, a fresh full-size bitmap per layer), so halving the frames
+ * halves the work, and a cartoon move still reads fine at 30 fps.
+ */
+const MOVE_FRAME_MS = LITE_MOTION ? 30 : 0;
+
+/**
  * Plays a costume's move: its progress runs 0 → 1 over the move's duration. Plays when `playKey`
  * changes (and on first show when given), every `idleEvery` ms, or when asked.
  *
@@ -491,15 +578,20 @@ function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idle
     shift.set(shiftOf(current.current.frame(0)));
     clock.start();
     const t0 = Date.now();
+    let drawn = t0;
     const tick = () => {
       const m = current.current;
-      const k = (Date.now() - t0) / m.duration;
+      const now = Date.now();
+      const k = (now - t0) / m.duration;
       if (k >= 1) {
         stop();
         return;
       }
-      shift.set(shiftOf(m.frame(k)));
-      clock.set(k);
+      if (now - drawn >= MOVE_FRAME_MS) {
+        drawn = now;
+        shift.set(shiftOf(m.frame(k)));
+        clock.set(k);
+      }
       raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
@@ -509,9 +601,13 @@ function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idle
   useEffect(() => {
     if (!enabled) stop();
   }, [enabled, stop]);
+  // Plays each key once: a screen that pauses while hidden doesn't replay the move when it comes back.
+  const played = useRef<unknown>(undefined);
   useEffect(() => {
-    if (playKey !== undefined) play();
-  }, [playKey, play]);
+    if (playKey === undefined || !enabled || played.current === playKey) return;
+    played.current = playKey;
+    play();
+  }, [playKey, enabled, play]);
   useEffect(() => {
     if (!idleEvery) return;
     const timer = setInterval(play, idleEvery);
@@ -522,13 +618,15 @@ function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idle
 
 /**
  * The face to draw right now and where the eyes are looking: a quick blink every few seconds
- * and an occasional glance to the side (open eyes only), and a slower wink now and then when happy.
+ * and an occasional glance to the side (open eyes only, when `glances`), and a slower wink now
+ * and then when happy. Each one redraws the whole figure, so low-end phones skip the glances.
  */
-function useIdleFace(on: boolean, mood: Face): { face: Face | 'blink'; glance: number } {
+function useIdleFace(on: boolean, mood: Face, glances: boolean): { face: Face | 'blink'; glance: number } {
   const [beat, setBeat] = useState<'blink' | 'wink' | null>(null);
   const [glance, setGlance] = useState(0);
   const opensEyes = mood === 'calm' || mood === 'worried' || mood === 'focused';
   const winks = mood === 'happy';
+  const glancing = on && opensEyes && glances;
   useEffect(() => {
     if (!on || (!opensEyes && !winks)) return;
     let reset: ReturnType<typeof setTimeout>;
@@ -546,7 +644,7 @@ function useIdleFace(on: boolean, mood: Face): { face: Face | 'blink'; glance: n
     };
   }, [on, opensEyes, winks]);
   useEffect(() => {
-    if (!on || !opensEyes) return;
+    if (!glancing) return;
     let back: ReturnType<typeof setTimeout>;
     let side = 1;
     const timer = setInterval(() => {
@@ -559,8 +657,8 @@ function useIdleFace(on: boolean, mood: Face): { face: Face | 'blink'; glance: n
       clearTimeout(back);
       setGlance(0);
     };
-  }, [on, opensEyes]);
-  return { face: on && beat ? beat : mood, glance: on ? glance : 0 };
+  }, [glancing]);
+  return { face: on && beat ? beat : mood, glance: glancing ? glance : 0 };
 }
 
 /** A burst of three quick waves every few seconds; true while the hand is swung out. */

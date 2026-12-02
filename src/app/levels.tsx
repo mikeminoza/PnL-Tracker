@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -58,6 +58,7 @@ export default function LevelsScreen() {
   const top = LEVELS[MAX_LEVEL - 1].xp;
   // The summary shows at once; the ranks, each with a row of avatars, come in one per frame after the screen slides in.
   const shown = useStagger(RANKS.length, useAfterTransition());
+  const focused = useIsFocused();
 
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
@@ -66,7 +67,7 @@ export default function LevelsScreen() {
         <ScreenHeader title="Levels & ranks" onClose={close} />
 
         <Card glass style={styles.summary}>
-          <MascotAvatar look={look} level={level.level} mood={mood} size={76} animate />
+          <MascotAvatar look={look} level={level.level} mood={mood} size={76} animate={focused} />
           <View style={{ flex: 1, gap: 4 }}>
             <Txt variant="small">You’re at</Txt>
             <Txt variant="h2">

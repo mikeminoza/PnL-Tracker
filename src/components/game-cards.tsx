@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
@@ -14,10 +14,12 @@ const openProgress = () => router.push('/progress');
 
 /**
  * The avatar as a rank badge with today's mood, saying something about the day in a speech
- * bubble, over the level and XP bar. Opens the progress screen.
+ * bubble, over the level and XP bar. Opens the progress screen. The avatar rests while its tab is
+ * hidden (tabs stay mounted) or another screen is on top.
  */
 export function LevelHeader() {
   const p = usePalette();
+  const focused = useIsFocused();
   const game = useGame();
   const mood = useMood();
   const quip = useQuip();
@@ -32,7 +34,7 @@ export function LevelHeader() {
       onPress={openProgress}
       scaleTo={0.98}
       style={styles.header}>
-      <MascotAvatar look={look} level={level.level} mood={mood} size={64} animate />
+      <MascotAvatar look={look} level={level.level} mood={mood} size={64} animate={focused} />
       <View style={{ flex: 1, gap: 8 }}>
         <View style={[styles.bubble, { backgroundColor: p.raised }]}>
           <View style={[styles.tail, { backgroundColor: p.raised }]} />

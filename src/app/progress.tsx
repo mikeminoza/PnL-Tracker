@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -71,6 +71,8 @@ export default function ProgressScreen() {
   // per frame, then the avatars and badges further down.
   const previews = useStagger(OUTFITS.length, useAfterTransition(), 4);
   const rest = previews === OUTFITS.length;
+  // The mascot rests while Levels & ranks is open on top.
+  const focused = useIsFocused();
 
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
@@ -80,7 +82,7 @@ export default function ProgressScreen() {
 
         <Card glass style={styles.hero}>
           {/* Picking a costume plays its move here. */}
-          <Mascot look={look} level={level.level} mood={mood} pose={poseFor(mood)} size={170} animate interactive playKey={look.outfit} glow={tier.glow} />
+          <Mascot look={look} level={level.level} mood={mood} pose={poseFor(mood)} size={170} animate={focused} interactive playKey={look.outfit} glow={tier.glow} />
           <NameEditor name={look.name} onSave={(name) => setLook({ ...look, name: cleanName(name) })} />
           <Txt variant="small" color={p.ink} style={styles.center}>
             {costume.label}

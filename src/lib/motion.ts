@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import * as Device from 'expo-device';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, Platform } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 /**
@@ -6,6 +8,48 @@ import { useReducedMotion } from 'react-native-reanimated';
  * the equity curve draws itself in, bars grow, and controls respond to touch.
  * All of it is skipped when the person has asked their device to reduce motion.
  */
+
+const GiB = 1024 ** 3;
+
+/**
+ * Old or low-memory phones get a lighter mascot: no idle loops, glances, waves or spinning
+ * rings, and its moves drawn at 30 fps, played only when tapped or a costume is picked.
+ *
+ * iPhones report the year their model came out. Android's year class tops out years ago, so
+ * there RAM is the signal: a 3 GB phone reports about 2.8 GB, a 4 GB one about 3.7 GB.
+ * Chrome on the web reports memory rounded down to a power of two.
+ */
+export const LITE_MOTION = isLowEndDevice();
+
+function isLowEndDevice(): boolean {
+  if (Platform.OS === 'ios') return (Device.deviceYearClass ?? Infinity) < 2017;
+  if (Platform.OS === 'android') return (Device.totalMemory ?? Infinity) < 3.5 * GiB;
+  const memory = (globalThis as { navigator?: { deviceMemory?: number } }).navigator?.deviceMemory;
+  return memory !== undefined && memory <= 2;
+}
+
+// One AppState listener, shared by everything that animates.
+const frontListeners = new Set<() => void>();
+let appStateSub: { remove: () => void } | null = null;
+
+function subscribeFront(listener: () => void) {
+  frontListeners.add(listener);
+  appStateSub ??= AppState.addEventListener('change', () => frontListeners.forEach((l) => l()));
+  return () => {
+    frontListeners.delete(listener);
+    if (frontListeners.size === 0) {
+      appStateSub?.remove();
+      appStateSub = null;
+    }
+  };
+}
+
+const appInFront = () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+
+/** False while the app is in the background or behind the app switcher, so idle animation can rest. */
+export function useAppInFront(): boolean {
+  return useSyncExternalStore(subscribeFront, appInFront, appInFront);
+}
 
 const easeOutCubic = (k: number) => 1 - Math.pow(1 - k, 3);
 

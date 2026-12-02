@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { useAuth } from '@/lib/auth';
@@ -49,10 +49,12 @@ function EmptyState({ title, body }: { title: string; body: string }) {
   const loadSample = useTrades((s) => s.loadSample);
   const look = useAvatar((s) => s.look);
   const { level } = useGame();
+  // Tabs stay mounted, so the mascot rests while its tab is hidden.
+  const focused = useIsFocused();
 
   return (
     <View style={styles.wrap}>
-      <Mascot look={look} level={level.level} mood="happy" pose="wave" size={104} animate interactive glow={tierFor(level.level).glow} style={styles.mascot} />
+      <Mascot look={look} level={level.level} mood="happy" pose="wave" size={104} animate={focused} interactive glow={tierFor(level.level).glow} style={styles.mascot} />
       <Txt variant="h2">{title}</Txt>
       <Txt variant="body" style={styles.body}>
         {body}
