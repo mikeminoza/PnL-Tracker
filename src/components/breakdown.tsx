@@ -57,7 +57,8 @@ function GroupRow({ group: g, share, index }: { group: Group; share: number; ind
   useEffect(() => {
     grow.set(reduce ? share : withDelay(index * 35, withTiming(share, { duration: 550, easing: Easing.out(Easing.cubic) })));
   }, [share, index, reduce, grow]);
-  const bar = useAnimatedStyle(() => ({ width: `${grow.get() * 100}%` }));
+  // Scaled rather than resized, so the bars grow without re-running layout on every frame.
+  const bar = useAnimatedStyle(() => ({ transform: [{ scaleX: grow.get() }] }));
 
   const decided = g.wins + g.losses;
   const details = [
@@ -81,7 +82,7 @@ function GroupRow({ group: g, share, index }: { group: Group; share: number; ind
       </View>
       <View style={[styles.bar, { backgroundColor: p.sunken }]}>
         <Animated.View
-          style={[{ height: '100%', borderRadius: 2, backgroundColor: g.net >= 0 ? p.gain : p.loss, opacity: g.untagged ? 0.5 : 1 }, bar]}
+          style={[styles.fill, { backgroundColor: g.net >= 0 ? p.gain : p.loss, opacity: g.untagged ? 0.5 : 1 }, bar]}
         />
       </View>
     </View>
@@ -116,5 +117,11 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     overflow: 'hidden',
+  },
+  fill: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 2,
+    transformOrigin: 'left',
   },
 });

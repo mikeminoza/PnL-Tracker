@@ -151,7 +151,8 @@ export function filterByPeriod(trades: Trade[], period: { year: number; month: n
 }
 
 /** Oldest to newest; trades on the same day in the order they were logged. */
-function chronological(trades: Trade[]): Trade[] {
+/** Oldest first: by day, then in the order they were logged. */
+export function chronological(trades: Trade[]): Trade[] {
   return [...trades].sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date < b.date ? -1 : 1));
 }
 
@@ -469,6 +470,18 @@ export function tagSuggestions(trades: Trade[], kind: 'setups' | 'mistakes'): st
 }
 
 type Optional = 'stopPrice' | 'setups' | 'mistakes' | 'source' | 'externalId' | 'reportedPnl';
+
+/** True when normalizeTrade would change nothing: every newer field already holds a value it keeps. */
+export function isNormalized(t: Partial<Trade>): boolean {
+  return (
+    t.stopPrice !== undefined &&
+    t.setups != null &&
+    t.mistakes != null &&
+    t.source != null &&
+    t.externalId !== undefined &&
+    t.reportedPnl !== undefined
+  );
+}
 
 /** Older cached trades predate stops, tags and MT5 fields; fill in the new fields. */
 export function normalizeTrade(t: Partial<Trade> & Omit<Trade, Optional>): Trade {

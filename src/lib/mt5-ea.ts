@@ -16,8 +16,8 @@
  * (or on a MetaQuotes VPS): the MT5 phone apps can't run Expert Advisors.
  */
 const TEMPLATE = String.raw`//+------------------------------------------------------------------+
-//| PnL Tracker Sync                                                  |
-//| Sends your closed MetaTrader 5 positions to the PnL Tracker app.  |
+//| Lotling Sync                                                      |
+//| Sends your closed MetaTrader 5 positions to the Lotling app.      |
 //|                                                                   |
 //| DESKTOP ONLY: runs in MetaTrader 5 for Windows or Mac, or on a    |
 //| MetaQuotes VPS. The MT5 phone apps can't run Expert Advisors.     |
@@ -25,9 +25,9 @@ const TEMPLATE = String.raw`//+-------------------------------------------------
 //| It never places, changes or closes trades. It only reads your     |
 //| account history and sends closed positions to your journal.       |
 //+------------------------------------------------------------------+
-#property copyright   "PnL Tracker"
+#property copyright   "Lotling"
 #property version     "1.00"
-#property description "Sends closed positions to your PnL Tracker journal. MT5 desktop only. Never trades."
+#property description "Sends closed positions to your Lotling journal. MT5 desktop only. Never trades."
 
 #define PNL_PROJECT_URL "{{PROJECT_URL}}"
 #define PNL_API_URL     "{{PROJECT_URL}}/rest/v1/rpc/mt5_ingest"
@@ -43,12 +43,12 @@ int OnInit()
   {
    if(StringLen(SyncKey) < 20)
      {
-      Alert("PnL Tracker: paste your sync key into this EA's inputs. Create one in the app under Account > Connect MetaTrader 5.");
+      Alert("Lotling: paste your sync key into this EA's inputs. Create one in the app under Account > Connect MetaTrader 5.");
       return(INIT_PARAMETERS_INCORRECT);
      }
    int every = CheckEverySeconds < 10 ? 10 : CheckEverySeconds;
    EventSetTimer(every);
-   Print("PnL Tracker: syncing closed positions for account ", AccountInfoInteger(ACCOUNT_LOGIN),
+   Print("Lotling: syncing closed positions for account ", AccountInfoInteger(ACCOUNT_LOGIN),
          " every ", every, " seconds. This EA never places trades.");
    Sync();
    return(INIT_SUCCEEDED);
@@ -82,7 +82,7 @@ void Sync()
 
    if(!HistorySelect(from, now + 86400))
      {
-      Print("PnL Tracker: couldn't read the account history. Will try again.");
+      Print("Lotling: couldn't read the account history. Will try again.");
       return;
      }
 
@@ -135,7 +135,7 @@ void Sync()
 
    GlobalVariableSet(mark, (double)now);
    if(added > 0)
-      Print("PnL Tracker: added ", added, " closed position(s) to your journal.");
+      Print("Lotling: added ", added, " closed position(s) to your journal.");
   }
 
 //+------------------------------------------------------------------+
@@ -239,15 +239,15 @@ bool Send(const string tradesJson, int &added)
      {
       int error = GetLastError();
       if(error == 4014)
-         Print("PnL Tracker: MT5 blocked the connection. Open Tools > Options > Expert Advisors, tick ",
+         Print("Lotling: MT5 blocked the connection. Open Tools > Options > Expert Advisors, tick ",
                "'Allow WebRequest for listed URL' and add ", PNL_PROJECT_URL);
       else
-         Print("PnL Tracker: couldn't reach the server (error ", error, "). Will try again.");
+         Print("Lotling: couldn't reach the server (error ", error, "). Will try again.");
       return(false);
      }
    if(status < 200 || status >= 300)
      {
-      Print("PnL Tracker: the server refused the update (HTTP ", status, "): ", text);
+      Print("Lotling: the server refused the update (HTTP ", status, "): ", text);
       return(false);
      }
 

@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { authenticate, biometricSupport, useLock } from '@/lib/lock';
 import { Font, Space, usePalette } from '@/lib/theme';
 
+import { HelmetMark } from './brand-mark';
 import { Button, Txt } from './ui';
 
 /** Covers the whole app until the person unlocks with Face ID, fingerprint or the phone's passcode. */
@@ -14,7 +15,7 @@ export function LockScreen() {
 
   const unlock = async () => {
     setFailed(false);
-    const ok = await authenticate('Unlock PnL Tracker');
+    const ok = await authenticate('Unlock Lotling');
     if (ok) useLock.setState({ locked: false });
     else setFailed(true);
   };
@@ -30,7 +31,7 @@ export function LockScreen() {
         useLock.setState({ locked: false, enabled: false });
         return;
       }
-      authenticate('Unlock PnL Tracker').then((ok) => {
+      authenticate('Unlock Lotling').then((ok) => {
         if (cancelled) return;
         if (ok) useLock.setState({ locked: false });
         else setFailed(true);
@@ -43,7 +44,11 @@ export function LockScreen() {
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.wrap, { backgroundColor: p.paper }]} accessibilityViewIsModal>
-      <Txt style={[styles.wordmark, { color: p.ink }]}>PnL Tracker</Txt>
+      {/* Decorative: hidden from screen readers on every platform. */}
+      <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.mark}>
+        <HelmetMark height={80} />
+      </View>
+      <Txt style={[styles.wordmark, { color: p.ink }]}>Lotling</Txt>
       <Txt variant="body" color={p.muted} style={styles.center}>
         Locked to keep your trades private.
       </Txt>
@@ -64,6 +69,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: Space.gutter,
     gap: Space.md,
+  },
+  mark: {
+    marginBottom: Space.xs,
   },
   wordmark: {
     fontFamily: Font.figures,

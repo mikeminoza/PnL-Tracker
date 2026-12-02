@@ -123,6 +123,10 @@ export default function TradesScreen() {
         sections={sections}
         keyExtractor={(t) => t.id}
         stickySectionHeadersEnabled
+        // Render about a screenful up front and keep a few screens around, rather than the default ten either way.
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
         refreshControl={refresh}
         contentContainerStyle={{ paddingBottom: Space.xxl }}
         renderSectionHeader={({ section }) => (

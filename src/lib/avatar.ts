@@ -1,13 +1,14 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { User } from '@supabase/supabase-js';
+import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
 
-import { fromKey, todayKey } from './dates';
+import { activeCooldown, type Cooldown } from './cooldown';
+import { fromKey, todayKey, type DateKey } from './dates';
 import { DEFAULT_LOOK, computeGame, moodFor, sameLook, toLook, type BadgeId, type GameState, type LockedWeek, type Look, type Mood } from './game';
-import { TILT_LOSSES, dayNet, lossStreakOn } from './pnl';
+import { TILT_LOSSES, dayNet, lossStreakOn, type Trade } from './pnl';
 import { quipFor } from './quips';
-import { useTrades } from './store';
+import { deviceStorage, useTrades, type JournalEntry, type Settings } from './store';
 import { supabase } from './supabase';
 
 /** Level, XP, this week's challenges and badges, from the trades and journal on this device. */
@@ -26,21 +27,95 @@ export function lockWeekPicks(game: GameState) {
   useAvatar.setState({ weekPicks: { week: game.week.start, picks: game.week.picks } });
 }
 
-/** How the avatar feels about today: see moodFor. */
+/** What today looks like, worked out from the whole trade list. */
+interface TodayFacts {
+  mood: Mood;
+  /** Trades closed today, their net, and losses in a row at the end of today. */
+  count: number;
+  net: number;
+  lossRun: number;
+  /** Any trades or journal entries at all. */
+  hasTrades: boolean;
+}
+
+let todayCache: { trades: Trade[]; journal: Record<DateKey, JournalEntry>; settings: Settings; today: DateKey; facts: TodayFacts } | null = null;
+
+/**
+ * Today's facts, cached by identity like computeGame, so every mascot and speech bubble on
+ * screen shares one pass over the trades.
+ */
+function todayFacts(trades: Trade[], journal: Record<DateKey, JournalEntry>, settings: Settings, today: DateKey): TodayFacts {
+  const c = todayCache;
+  if (c && c.trades === trades && c.journal === journal && c.settings === settings && c.today === today) return c.facts;
+
+  let count = 0;
+  // The most recent day with a trade or a journal entry, up to today.
+  let last: string | null = null;
+  for (const t of trades) {
+    if (t.date === today) count++;
+    if (t.date <= today && (!last || t.date > last)) last = t.date;
+  }
+  const days = Object.keys(journal);
+  for (const day of days) if (day <= today && (!last || day > last)) last = day;
+  const idleDays = last ? Math.round((fromKey(today).getTime() - fromKey(last).getTime()) / 86_400_000) : null;
+
+  const net = dayNet(trades, today);
+  const lossRun = lossStreakOn(trades, today);
+  const facts: TodayFacts = {
+    mood: moodFor(net, count, settings, lossRun, TILT_LOSSES, idleDays),
+    count,
+    net,
+    lossRun,
+    hasTrades: trades.length > 0 || days.length > 0,
+  };
+  todayCache = { trades, journal, settings, today, facts };
+  return facts;
+}
+
+// The cooldown running now. Time moves it as well as the trades, so it's read like an outside
+// store: checked whenever the trades change, and again the moment the current one ends.
+const currentCooldown = () => {
+  const { trades, settings } = useTrades.getState();
+  return activeCooldown(trades, settings, Date.now());
+};
+
+function watchCooldown(onChange: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    const c = currentCooldown();
+    if (c) {
+      timer = setTimeout(() => {
+        onChange();
+        arm();
+      }, Math.max(0, c.end - Date.now()) + 250);
+    }
+  };
+  const stop = useTrades.subscribe((s, prev) => {
+    if (s.trades === prev.trades && s.settings === prev.settings) return;
+    onChange();
+    arm();
+  });
+  arm();
+  return () => {
+    stop();
+    clearTimeout(timer);
+  };
+}
+
+/** The cooldown running now (see cooldown.ts), or null. Updates itself when it ends. */
+export function useCooldown(): Cooldown | null {
+  return useSyncExternalStore(watchCooldown, currentCooldown, currentCooldown);
+}
+
+/** How the avatar feels about today: see moodFor. During a cooldown it naps, to show taking a break. */
 export function useMood(): Mood {
   const trades = useTrades((s) => s.trades);
   const journal = useTrades((s) => s.journal);
   const settings = useTrades((s) => s.settings);
-  const today = todayKey();
-  const count = trades.filter((t) => t.date === today).length;
-
-  // The most recent day with a trade or a journal entry, up to today.
-  let last: string | null = null;
-  for (const t of trades) if (t.date <= today && (!last || t.date > last)) last = t.date;
-  for (const day of Object.keys(journal)) if (day <= today && (!last || day > last)) last = day;
-  const idleDays = last ? Math.round((fromKey(today).getTime() - fromKey(last).getTime()) / 86_400_000) : null;
-
-  return moodFor(dayNet(trades, today), count, settings, lossStreakOn(trades, today), TILT_LOSSES, idleDays);
+  const cooldown = useCooldown();
+  const mood = todayFacts(trades, journal, settings, todayKey()).mood;
+  return cooldown ? 'sleepy' : mood;
 }
 
 /** The avatar's speech-bubble line for right now: see quipFor. */
@@ -53,19 +128,21 @@ export function useQuip(): string {
   const settings = useTrades((s) => s.settings);
   const today = todayKey();
   const now = new Date();
-  const net = dayNet(trades, today);
+  const cooldown = useCooldown();
+  const { count, net, lossRun, hasTrades } = todayFacts(trades, journal, settings, today);
   return quipFor({
     game,
     mood,
     name,
-    todayCount: trades.filter((t) => t.date === today).length,
-    lossRun: lossStreakOn(trades, today),
+    cooldown: cooldown?.kind ?? null,
+    todayCount: count,
+    lossRun,
     limitHit: settings.dailyLossLimit !== null && net <= -settings.dailyLossLimit,
     hasPlan: !!journal[today]?.plan,
     hasReview: !!journal[today]?.review,
     hour: now.getHours(),
     weekday: now.getDay(),
-    hasTrades: trades.length > 0 || Object.keys(journal).length > 0,
+    hasTrades,
   });
 }
 
@@ -97,11 +174,16 @@ export const useAvatar = create<AvatarState>()(
     {
       name: 'pnl-tracker/avatar',
       version: 1,
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: deviceStorage(),
       partialize: (s) => ({ ownerId: s.ownerId, look: s.look, dirty: s.dirty, seenLevel: s.seenLevel, seenBadges: s.seenBadges, weekPicks: s.weekPicks }),
       // Older caches may hold an outdated look or no week picks; fill those in.
-      onRehydrateStorage: () => (state) =>
-        useAvatar.setState({ hydrated: true, look: toLook(state?.look) ?? DEFAULT_LOOK, weekPicks: state?.weekPicks ?? null }),
+      onRehydrateStorage: () => (state) => {
+        const look = toLook(state?.look) ?? DEFAULT_LOOK;
+        // A look that's already tidy keeps its object, so an ordinary start has nothing to write back.
+        const stored = state?.look;
+        const tidy = !!stored && sameLook(stored, look) && Object.keys(stored).join() === 'outfit,name';
+        useAvatar.setState({ hydrated: true, look: tidy ? stored : look, weekPicks: state?.weekPicks ?? null });
+      },
     },
   ),
 );

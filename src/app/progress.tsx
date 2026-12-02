@@ -11,6 +11,7 @@ import { ScreenHeader } from '@/components/screen-header';
 import { Card, Glow, Txt } from '@/components/ui';
 import { setLook, useAvatar, useGame, useMood } from '@/lib/avatar';
 import { formatSpan } from '@/lib/dates';
+import { useAfterTransition, useStagger } from '@/lib/defer';
 import { formatMoney } from '@/lib/format';
 import {
   BADGES,
@@ -66,6 +67,10 @@ export default function ProgressScreen() {
   const costume = OUTFITS.find((o) => o.id === look.outfit) ?? OUTFITS[0];
   const nextTitle = level.level < MAX_LEVEL ? LEVELS[level.level].title : null;
   const doneThisWeek = game.week.challenges.filter((c) => c.done).length;
+  // The hero card shows at once. After the screen slides in, the costume previews come in a few
+  // per frame, then the avatars and badges further down.
+  const previews = useStagger(OUTFITS.length, useAfterTransition(), 4);
+  const rest = previews === OUTFITS.length;
 
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
@@ -78,7 +83,7 @@ export default function ProgressScreen() {
           <Mascot look={look} level={level.level} mood={mood} pose={poseFor(mood)} size={170} animate interactive playKey={look.outfit} glow={tier.glow} />
           <NameEditor name={look.name} onSave={(name) => setLook({ ...look, name: cleanName(name) })} />
           <Txt variant="small" color={p.ink} style={styles.center}>
-            {costume.label} · {costume.move}
+            {costume.label}
           </Txt>
           <Pressable
             accessibilityRole="button"
@@ -118,6 +123,7 @@ export default function ProgressScreen() {
             earned={game.earned}
             onPick={(outfit) => setLook({ ...look, outfit })}
             preview={(id) => <Mascot look={{ ...look, outfit: id }} level={level.level} mood="happy" size={44} />}
+            previews={previews}
             columns={4}
           />
         </Card>
@@ -134,7 +140,7 @@ export default function ProgressScreen() {
           ))}
         </Card>
         <Txt variant="tiny">
-          New challenges every Monday, picked from where last week was weakest. Finish all three for a {PERFECT_WEEK_XP} XP bonus.
+          New challenges every Monday, picked from your own trading: where last week was weakest, and what cost you most over the last month. Finish all three for a {PERFECT_WEEK_XP} XP bonus.
         </Txt>
 
         <View style={styles.sectionHead}>
@@ -144,9 +150,7 @@ export default function ProgressScreen() {
           </Txt>
         </View>
         <View style={styles.badges}>
-          {game.badges.map((b) => (
-            <BadgeCard key={b.id} badge={b} />
-          ))}
+          {rest && game.badges.map((b) => <BadgeCard key={b.id} badge={b} />)}
         </View>
 
         <Txt variant="h3" style={styles.sectionTitle}>
@@ -155,7 +159,11 @@ export default function ProgressScreen() {
         <Card style={styles.moods}>
           {MOODS.map((m) => (
             <View key={m.mood} style={styles.moodCell}>
-              <MascotAvatar look={look} level={level.level} mood={m.mood} size={46} showLevel={false} ring={m.mood === mood ? p.gain : undefined} />
+              {rest ? (
+                <MascotAvatar look={look} level={level.level} mood={m.mood} size={46} showLevel={false} ring={m.mood === mood ? p.gain : undefined} />
+              ) : (
+                <View style={styles.moodSlot} />
+              )}
               <Txt variant="tiny" numberOfLines={2} color={m.mood === mood ? p.gain : undefined} style={styles.center}>
                 {m.label}
               </Txt>
@@ -239,6 +247,7 @@ function OptionGrid<T extends string>({
   earned,
   onPick,
   preview,
+  previews = options.length,
   columns,
 }: {
   title: string;
@@ -248,6 +257,8 @@ function OptionGrid<T extends string>({
   earned: ReadonlySet<BadgeId>;
   onPick: (id: T) => void;
   preview: (id: T, open: boolean) => ReactNode;
+  /** How many tiles draw their preview yet; the rest keep their space empty. */
+  previews?: number;
   columns: number;
 }) {
   const p = usePalette();
@@ -261,7 +272,7 @@ function OptionGrid<T extends string>({
         </Txt>
       </View>
       <View style={styles.optionGrid}>
-        {options.map((o) => {
+        {options.map((o, i) => {
           const open = isUnlocked(o.unlock, level, earned);
           const isSelected = o.id === selected;
           return (
@@ -273,7 +284,7 @@ function OptionGrid<T extends string>({
                 disabled={!open}
                 onPress={() => onPick(o.id)}
                 style={[styles.option, { backgroundColor: isSelected ? alpha(p.gain, 0.12) : p.sunken, borderColor: isSelected ? p.gain : p.rule }]}>
-                <View style={[styles.optionPreview, { opacity: open ? 1 : 0.28 }]}>{preview(o.id, open)}</View>
+                <View style={[styles.optionPreview, { opacity: open ? 1 : 0.28 }]}>{i < previews && preview(o.id, open)}</View>
                 {!open && <LockGlyph color={p.ink} />}
                 {/* One line for every tile, so the grid stays even: a badge unlock shows its badge icon and name. */}
                 <View style={styles.optionLabel}>
@@ -549,6 +560,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: Space.xs,
+  },
+  moodSlot: {
+    width: 46,
+    height: 46,
   },
   sourceRow: {
     flexDirection: 'row',

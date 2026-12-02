@@ -80,6 +80,16 @@ export default function AccountScreen() {
       </View>
 
       <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        Accountability buddies
+      </Txt>
+      <View style={[styles.gutter, styles.actions, { marginTop: 0 }]}>
+        <Txt variant="small">
+          Pair up with a friend to keep each other disciplined. You see each other’s level, grade and streak, never P&L.
+        </Txt>
+        <Button label="Buddies and invite code" kind="secondary" onPress={() => router.push('/buddy')} />
+      </View>
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
         MetaTrader 5
       </Txt>
       <View style={[styles.gutter, styles.actions, { marginTop: 0 }]}>
@@ -184,7 +194,7 @@ function DailyLimits() {
     setSaved(
       allowed
         ? 'Saved. You’ll get a notification when today crosses either line.'
-        : 'Saved. Notifications are off for PnL Tracker, so you’ll only see this on the Overview. Turn them on in your phone’s settings.',
+        : 'Saved. Notifications are off for Lotling, so you’ll only see this on the Overview. Turn them on in your phone’s settings.',
     );
   };
 

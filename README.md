@@ -1,4 +1,4 @@
-# PnL Tracker
+# Lotling
 
 A mobile trading journal: log closed trades and see your profit and loss by period, by day, by setup and in R.
 Built with Expo (SDK 58), React Native and Expo Router, with Supabase for accounts and storage. Runs on iOS, Android
@@ -29,14 +29,30 @@ and the web.
 - **Report card**: a week or a month at a glance, from **Report** on the Overview or the Calendar. Net P&L against the
   period before, the main numbers, the best and worst trades, the best setup, the costliest mistake, and a
   **discipline grade**. Share it as text (on desktop browsers it's copied to the clipboard).
-- **Tilt guard**: after 3 losses in a row on one day, or once today is past your loss limit, the Today card and the
-  Log a trade screen suggest a break. On the phone, a notification fires the moment the third loss in a row is saved,
-  once per day.
+  - **If you'd followed your rules**: the same trades replayed with each of your rules applied (stop at the loss
+    limit, stop after 3 losses in a row, skip trades tagged with a mistake, only trade with a stop), and all of them
+    at once, showing what each would have made or saved and how many trades it would have kept you out of.
+- **Cooldowns** (`src/lib/cooldown.ts`): 3 losses in a row on one day start a **15-minute cooldown** (another loss in
+  the same run starts it again); crossing the daily loss limit starts one that lasts **until midnight**.
+  - While one runs, the mascot naps, the Overview shows a card with the time left, and the Log a trade screen says
+    so.
+  - A trade logged for today during a cooldown starts with the **During cooldown** mistake tag. It can be taken off
+    (for a trade taken before the break that's only being logged now).
+  - MT5 trades that arrive during a cooldown get the tag automatically, so the breakdown, the rule simulator and the
+    challenges show what trading through a break cost. A trade's time is when it reached the app: moments after the
+    close for MT5, when it was logged for trades typed in.
+  - The phone works this out itself. MT5 trades count once the app syncs (when it opens or comes back to the front),
+    not while it's closed.
+  - On the phone, a notification fires the moment the third loss in a row is saved, once per day.
+- **Home-screen widget** (iOS and Android, needs an installed build, not Expo Go): today's P&L, the trades count, the
+  room left before your loss limit, and any cooldown. On iPhone the cooldown counts down live and the widget resets
+  itself at midnight; on Android it shows when the break ends and refreshes when the app opens. With the Face ID lock
+  on, it shows no numbers.
 - **Avatar, levels and challenges** (see [Levels and challenges](#levels-and-challenges) below):
   - A short, chubby mascot in a space helmet, at the top of the Overview and on the empty screens. Its sprout
     grows into a flower as you level up, and its face follows your day: calm with no trades yet, happy on a green day,
-    excited at your goal, focused on a red day, worried after the loss limit or a losing run, and sleepy after a week
-    away. It blinks, winks now and then when happy, and has starry eyes for level-ups.
+    excited at your goal, focused on a red day, worried after the loss limit or a losing run, napping during a
+    cooldown, and sleepy after a week away. It blinks, winks now and then when happy, and has starry eyes for level-ups.
   - Four poses: standing, waving (the opening animation, empty screens, green days), cheering with both arms up
     (level-ups, the daily goal) and scratching its helmet while it plans (no trades yet).
   - 10 levels, from Rookie to Legend. Most XP comes from discipline; green weeks, days at your goal and profit
@@ -46,7 +62,7 @@ and the web.
   - A **speech bubble** on the Overview: one short line from your own day, most urgent first (the loss limit, a
     losing run, the goal, a missing morning plan or evening review, how close the next level is, this week's
     challenges).
-  - It has a name (Pip unless you rename it).
+  - It has a name (Lotling unless you rename it).
   - Idle life: a squash-and-stretch bounce, a swaying sprout, blinks, glances and winks.
   - Three **weekly challenges**, new every Monday, and 13 **badges**, each with its own medal: a notebook for
     Dear diary, a shield for Safety first, a flame for Habit formed, a diamond for Six figures, and so on.
@@ -148,6 +164,21 @@ trade without a stop undoes "Stop on every trade".
 - Green week: finish the week in profit (at least 3 trades)
 - Hit your goal: reach the daily goal on at least one day (needs a goal set)
 
+**Challenges from your data**: from the week of 7 December 2026, when the four weeks before show a costly pattern,
+the first of the three challenges is aimed at it, and two from the list above fill the rest. The pattern that lost
+the most money wins:
+
+- Sit out (a weekday): no trades that day, at least 3 trades on other days. Done once the day has passed.
+- Leave (a symbol) alone: no trades in that symbol, at least 3 trades in others.
+- Bench (a setup): no trades with that setup tag, at least 3 trades.
+- (N) trades a day, tops: never more than N trades on one day, trading on at least 2 days. N is the cap that would
+  have saved the most.
+- Honor the cooldown: no trades during a cooldown, at least 3 trades.
+
+A pattern needs at least 4 trades behind it, and a weekday, symbol or setup can't be more than 60% of the trades, so
+no challenge amounts to "stop trading". The same kind of pattern never comes two weeks running. Earlier weeks keep the
+challenges they always had, so past XP and levels don't change.
+
 **Badges**: First entry, Dear diary (journal on 10 days), Prepared (a plan on 5 trading days in a row), Perfect week,
 Challenger (10 challenges), Straight A (an A for discipline on a week's report card), Safety first (a stop on 50 trades
 in a row), Iron discipline (20 trading days in a row inside the loss limit), Centurion (100 trades), Habit formed
@@ -192,6 +223,41 @@ nearest costume (a space suit becomes the astronaut, armor the knight, and so on
 badges have been celebrated is remembered per device; the first check on a device records where you are without a
 celebration.
 
+## Accountability buddies
+
+Pair up with a friend under **Account › Accountability buddies** and keep each other disciplined, without showing each
+other any money.
+
+**What a buddy sees**, and nothing else: your mascot (its name and costume, always with a calm face, since its mood
+follows your P&L), your level and rank, this week's discipline grade from the report card, how many of this week's 3
+challenges you've finished, your **disciplined days** streak, and when that card was last updated. Never P&L, trades,
+tags, notes, the journal, your limits or your email. The Buddies screen shows your own card as they see it.
+
+**Disciplined days**: trading days in a row, counting back from the most recent, that stayed inside your daily loss
+limit (when one is set) and never had 3 losses in a row. Days without trades neither count nor break it.
+
+**Pairing**: each person has one invite code, 8 letters and numbers (no I, L, O or U; a typed O, I or L reads as 0, 1
+or 1), valid for 7 days. **Share invite** sends the code and a `pnltracker://buddy?code=…` link that opens the screen
+with the code filled in (in an installed build; in Expo Go, type the code). Anyone with the code can pair up until it
+expires; **Make a new code** cancels the old one. Up to 10 buddies each. **Remove** unpairs you on both sides.
+
+**Keeping it current**: the card is worked out on the phone from data already there (`src/lib/buddy.ts`) and saved a
+few seconds after anything on it changes, at most about once a minute, and again when the app comes back after 12
+hours. Failures are silent and retried on the next change. It's self-reported: the server stores what the app sends.
+
+**Set it up**: in the Supabase **SQL Editor**, run `supabase/migrations/20261203000000_buddies.sql` once, after the
+other three. It adds:
+
+- `buddy_cards`: one card per person. Row level security lets the owner write it and only the owner and their buddies
+  read it.
+- `buddy_invites`: one code per person, readable only by its owner. Codes are made server-side.
+- `buddy_links`: each pairing stored once from each side; each person reads only their own rows.
+- `create_buddy_invite`, `accept_buddy_invite` and `remove_buddy`: the only way to make codes and to pair or unpair.
+  They check for your own code, expired or unknown codes, existing pairs and the 10-buddy limit.
+
+Until it's run, the Buddies screen says the database needs the latest update, and the app skips saving the card.
+Deleting an account removes its card, its code and its pairings with everyone (through `ON DELETE CASCADE`).
+
 ## How data is stored and synced
 
 Supabase (Postgres) holds the data, with row level security so each user can only reach their own rows. The tables
@@ -217,6 +283,8 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
    2. `20261201000000_risk_tags_journal_limits.sql`: stop price and tags, journal, daily limits
    3. `20261202000000_mt5_sync.sql`: MT5 fields, the one-row-per-position duplicate guard, sync keys, and the
       `mt5_ingest` function the EA calls
+   4. `20261203000000_buddies.sql`: accountability buddies (cards, invite codes, pairings). See
+      [Accountability buddies](#accountability-buddies)
 3. Copy `.env.example` to `.env.local` and fill in the project URL and **publishable key** from **Connect**. Never
    put the secret key in the app.
 4. Under **Authentication > URL Configuration**:
@@ -257,7 +325,7 @@ VPS terminal with the EA is logged in to the same account.
 2. In MT5: **File › Open Data Folder › MQL5 › Experts**, put the file there, press **F4** (MetaEditor), open it and press
    **F7** (Compile).
 3. **Tools › Options › Expert Advisors**: tick **Allow WebRequest for listed URL** and add your Supabase project URL.
-4. Drag **PnLTrackerSync** onto any chart. The Experts tab shows "PnL Tracker: added N closed position(s)".
+4. Drag **PnLTrackerSync** onto any chart. The Experts tab shows "Lotling: added N closed position(s)".
 
 What the EA does:
 
@@ -309,6 +377,7 @@ the sign-in screen.
 **Expo Go limits:**
 - Face ID needs a development build to show the app's own permission text. In Expo Go it uses Expo Go's.
 - Local notifications work in Expo Go.
+- The home-screen widget needs a development or preview build. Expo Go can't show it; the app skips it there.
 - For installable builds, see [Ship it](#ship-it).
 
 Checks:
@@ -327,7 +396,7 @@ Every push to `master` runs `.eas/workflows/deploy-preview.yml` on Expo (the Git
 `@mikeminoza/pnl-tracker`):
 
 - **Native code unchanged:** the push ships as an over-the-air update on the `preview` channel. Installed apps download
-  it in the background and show "A new version of PnL Tracker is ready" with a **Restart** button.
+  it in the background and show "A new version of Lotling is ready" with a **Restart** button.
 - **Native code changed** (a new native library, `app.json` changes, an Expo SDK upgrade): the workflow builds a new
   `preview` APK instead. Share its link from the Expo dashboard; people install it once, over the old one.
 - Put `[eas skip]` in a commit message to push without touching phones.
@@ -342,6 +411,11 @@ By hand, if needed: `npx eas-cli@latest build -p android --profile preview` for 
 `npx eas-cli@latest workflow:run .eas/workflows/deploy-preview.yml` to run the workflow without pushing.
 
 Free plan: 15 Android builds and 60 workflow minutes a month. Updates don't use builds.
+
+**Home-screen widget**: it's native code (`expo-widgets`), so the first push after adding it builds a new APK rather
+than an update. For iPhone, build with `npx eas-cli@latest build -p ios`. The iOS bundle ID is
+`com.mikeminoza.pnltracker` and the widget shares data through the App Group `group.com.mikeminoza.pnltracker`; let EAS
+set up the credentials and capabilities when it asks.
 
 ### Website
 
@@ -363,13 +437,14 @@ src/
     (tabs)/index.tsx         Overview: today card, stats, equity curve, breakdowns
     (tabs)/calendar.tsx      Calendar and daily journal
     (tabs)/trades.tsx        Trades list
-    (tabs)/account.tsx       Account, daily limits, lock, sign out, delete data
+    (tabs)/account.tsx       Account, daily limits, lock, buddies, sign out, delete data
     trade.tsx                Log / edit trade (modal)
     import.tsx               CSV and MT5 report import (modal)
     mt5.tsx                  Connect MetaTrader 5: sync keys, EA download, setup steps (modal)
     report.tsx               Weekly / monthly report card and sharing (modal)
     progress.tsx             Avatar, level and XP, costumes, weekly challenges, badges (modal)
     levels.tsx               Levels & ranks: every rank and level, what each brings, where you are (modal)
+    buddy.tsx                Accountability buddies: your invite code, adding a buddy, their cards (modal)
   components/                UI pieces: charts, rows, tags, today card, breakdown, sync strip, lock screen,
                              month / year picker…
     mascot.tsx               the avatar in SVG: faces, poses, sprout, rank badges, idle life, the move engine
@@ -379,6 +454,8 @@ src/
     intro.tsx, level-up.tsx  opening animation and the level / badge celebration
     game-cards.tsx           level header and this week's challenges for the Overview
     offline.tsx              the no-internet popup and its short 'Back online'
+    cooldown-card.tsx        the Overview card while a cooldown runs, and its countdown
+    buddy-card.tsx           a buddy's card: mascot, level, grade, challenges, streak
   lib/
     store.ts                 offline-first data store and outbox sync with Supabase
     pnl.ts                   Trade type, P&L and R math, stats, drawdown, streaks, ranges, breakdowns, tags
@@ -386,6 +463,9 @@ src/
     game.ts                  levels, XP, weekly challenges, badges, costume unlocks, the avatar's mood
     avatar.ts                the avatar's look (synced to the account profile), mood, speech line, celebrations
     quips.ts                 what the avatar says in its speech bubble
+    cooldown.ts              cooldowns after a losing run or the loss limit, and tagging trades taken in one
+    simulate.ts              the report's "If you'd followed your rules" replay
+    buddy.ts                 accountability buddies: the card, invite codes, keeping your card current
     csv.ts                   CSV parsing, column matching, row → trade conversion
     mt5-report.ts            MT5 history reports (HTML, incl. UTF-16, and Excel) → trades
     mt5-ea.ts                the Expert Advisor's MQL5 source, filled in per download
@@ -395,6 +475,11 @@ src/
     lock.ts                  Face ID / fingerprint lock
     notify.ts                local notifications for the daily goal, loss limit and losing streak
     supabase.ts, errors.ts, dates.ts, format.ts, sample.ts, theme.ts
+  widgets/
+    today-widget.ios.tsx     the iOS home-screen widget (SwiftUI through @expo/ui)
+    today-widget.android.tsx the Android home-screen widget (Jetpack Compose through @expo/ui)
+    today-props.ts           what the widget shows, worked out in the app, and its timeline
+    publisher.ts             sends it to the widget whenever trades, limits or the lock change
 supabase/migrations/         database schema and security rules, run in order
 ```
 

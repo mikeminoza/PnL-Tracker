@@ -9,6 +9,8 @@ export interface QuipContext {
   game: GameState;
   mood: Mood;
   name: string;
+  /** The cooldown running now, if any. */
+  cooldown: 'tilt' | 'limit' | null;
   /** Trades closed today, and losses in a row at the end of today. */
   todayCount: number;
   lossRun: number;
@@ -30,7 +32,8 @@ export function quipFor(c: QuipContext): string {
   const weekday = c.weekday >= 1 && c.weekday <= 5;
 
   if (!c.hasTrades) return `Hi, I’m ${c.name}! Log a trade or write a plan and I’ll start growing.`;
-  if (c.limitHit) return 'Loss limit reached. Done for today, back fresh tomorrow.';
+  if (c.cooldown === 'tilt') return 'Rough run, so I’m napping for 15 minutes. Join me? No trades till I wake up.';
+  if (c.cooldown === 'limit' || c.limitHit) return 'Loss limit reached. Done for today, back fresh tomorrow.';
   if (c.lossRun >= 3) return `${c.lossRun} losses in a row. Step away for a bit?`;
   if (c.mood === 'excited') return 'Daily goal hit! Protect the win and call it a day?';
   if (done === 3) return 'Perfect week: all three challenges done!';
@@ -42,6 +45,9 @@ export function quipFor(c: QuipContext): string {
   if (c.mood === 'happy') return 'Green day. Nice and steady.';
 
   const next = game.week.challenges.find((ch) => !ch.done && ch.available);
-  if (next) return `${done} of 3 challenges done. Next up: ${next.title.toLowerCase()} (${next.label.toLowerCase()}).`;
+  if (next) return `${done} of 3 challenges done. Next up: ${lowerFirst(next.title)} (${lowerFirst(next.label)}).`;
   return 'Plan the trade, trade the plan.';
 }
+
+/** "Leave ES alone" → "leave ES alone": only the first letter, so symbols and weekdays keep their capitals. */
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

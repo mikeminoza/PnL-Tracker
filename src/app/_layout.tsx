@@ -13,12 +13,14 @@ import { OfflineHost } from '@/components/offline';
 import { SetupNeeded } from '@/components/setup-needed';
 import { startAuthListener, useAuth } from '@/lib/auth';
 import { syncAvatar, useAvatar } from '@/lib/avatar';
+import { useBuddyPublisher } from '@/lib/buddy';
 import { startLockWatcher, useLock } from '@/lib/lock';
 import { configureNotifications } from '@/lib/notify';
 import { useTrades } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useIsDark, usePalette } from '@/lib/theme';
 import { startUpdateWatcher } from '@/lib/updates';
+import { startWidgetPublisher } from '@/widgets/publisher';
 
 SplashScreen.preventAutoHideAsync();
 configureNotifications();
@@ -51,6 +53,7 @@ export default function RootLayout() {
 
   useEffect(() => startLockWatcher(), []);
   useEffect(() => startUpdateWatcher(), []);
+  useEffect(() => startWidgetPublisher(), []);
 
   const ready = (fontsLoaded || !!fontError) && hydrated && lockReady && authReady && avatarReady;
 
@@ -81,6 +84,7 @@ export default function RootLayout() {
               <Stack.Screen name="report" options={{ presentation: 'modal' }} />
               <Stack.Screen name="progress" options={{ presentation: 'modal' }} />
               <Stack.Screen name="levels" options={{ presentation: 'modal' }} />
+              <Stack.Screen name="buddy" options={{ presentation: 'modal' }} />
             </Stack.Protected>
             <Stack.Protected guard={!session}>
               <Stack.Screen name="sign-in" />
@@ -102,10 +106,20 @@ export default function RootLayout() {
           {/* Signed in, it waits for the lock screen and the opening animation; signed out, it shows straight away. */}
           <OfflineHost hold={!!session && (locked || introPlaying)} />
           <ConfirmHost />
+          <BuddyPublisher />
         </>
       ) : (
         <SetupNeeded />
       )}
     </ThemeProvider>
   );
+}
+
+/**
+ * Keeps the card buddies see (level, grade, challenges, streak; never P&L) current while signed in.
+ * Its own component, so the trade and game changes it watches re-render nothing else.
+ */
+function BuddyPublisher() {
+  useBuddyPublisher();
+  return null;
 }

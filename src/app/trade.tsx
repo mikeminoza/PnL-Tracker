@@ -3,10 +3,13 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { clockTime, cooldownReason, useNow } from '@/components/cooldown-card';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { ChevronIcon, CloseIcon, WarningIcon } from '@/components/icons';
 import { TagInput } from '@/components/tags';
 import { Button, Pnl, Segmented, Txt } from '@/components/ui';
+import { useCooldown } from '@/lib/avatar';
+import { COOLDOWN_TAG, timeLeft } from '@/lib/cooldown';
 import { addDays, formatDay, isValidKey, todayKey, type DateKey } from '@/lib/dates';
 import { formatMoney, formatPnl, formatR, parseNumber } from '@/lib/format';
 import {
@@ -109,6 +112,10 @@ export default function TradeScreen() {
   const setupSuggestions = useMemo(() => tagSuggestions(trades, 'setups'), [trades]);
   const mistakeSuggestions = useMemo(() => tagSuggestions(trades, 'mistakes'), [trades]);
   const today = todayKey();
+  const cooldown = useCooldown();
+  const startDate = params.date && isValidKey(params.date) ? params.date : today;
+  // A trade logged for today during a cooldown starts with the cooldown tag; the person can take it off.
+  const [prefilled] = useState(() => !existing && !!cooldown && startDate === today);
 
   const [form, setForm] = useState<FormState>(() =>
     existing
@@ -135,19 +142,26 @@ export default function TradeScreen() {
           exitPrice: '',
           stopPrice: '',
           fees: '',
-          date: params.date && isValidKey(params.date) ? params.date : today,
+          date: startDate,
           note: '',
           setups: [],
-          mistakes: [],
+          mistakes: prefilled ? [COOLDOWN_TAG] : [],
         },
   );
   const [showErrors, setShowErrors] = useState(false);
   const settings = useTrades((s) => s.settings);
   const [tiltDismissed, setTiltDismissed] = useState(false);
   // Worked out from the trades already saved, so it describes the day before this one is added.
-  const tilt = !params.id && !tiltDismissed && form.date === today ? tiltReason(trades, today, settings) : null;
+  const showBreak = !params.id && !tiltDismissed && form.date === today;
+  const tilt = showBreak && !cooldown ? tiltReason(trades, today, settings) : null;
+  const now = useNow(showBreak && !!cooldown);
+  const tagged = form.mistakes.includes(COOLDOWN_TAG);
 
   const set =<K extends keyof FormState>(key: K) => (value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+  // The cooldown tag was only suggested for today, so it goes if the trade moves to another day.
+  const setDate = (date: DateKey) =>
+    setForm((f) => ({ ...f, date, mistakes: prefilled && date !== today ? f.mistakes.filter((m) => m !== COOLDOWN_TAG) : f.mistakes }));
+  const untag = () => setForm((f) => ({ ...f, mistakes: f.mistakes.filter((m) => m !== COOLDOWN_TAG) }));
   const origin: Origin = existing
     ? { source: existing.source, externalId: existing.externalId, reportedPnl: existing.reportedPnl }
     : MANUAL;
@@ -199,7 +213,26 @@ export default function TradeScreen() {
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.gutter, { paddingBottom: insets.bottom + Space.xxl, gap: Space.lg }]}>
-        {tilt && <TiltBanner reason={tilt} onDismiss={() => setTiltDismissed(true)} />}
+        {showBreak && cooldown && (
+          <TiltBanner
+            title={cooldown.kind === 'limit' ? 'Done for today' : `Cooldown: ${timeLeft(cooldown, now)}`}
+            body={
+              cooldownReason(cooldown, settings.dailyLossLimit) +
+              (tagged
+                ? ` This trade is tagged “${COOLDOWN_TAG}”. Took it before ${clockTime(cooldown.start)}? Take the tag off.`
+                : ' Record this trade, then step away.')
+            }
+            action={tagged ? { label: 'Remove tag', onPress: untag } : undefined}
+            onDismiss={() => setTiltDismissed(true)}
+          />
+        )}
+        {tilt && (
+          <TiltBanner
+            title="Time for a break?"
+            body={`${tilt} Record this trade, then step away before you take another one. Runs like this are when revenge trades happen.`}
+            onDismiss={() => setTiltDismissed(true)}
+          />
+        )}
         {locked && (
           <Notice
             tone="info"
@@ -272,7 +305,7 @@ export default function TradeScreen() {
           {locked ? (
             <Txt variant="bodyStrong">{formatDay(form.date)}</Txt>
           ) : (
-            <DateStepper value={form.date} max={today} onChange={set('date')} />
+            <DateStepper value={form.date} max={today} onChange={setDate} />
           )}
         </Field>
 
@@ -348,14 +381,14 @@ function tiltReason(trades: Trade[], today: DateKey, settings: Settings): string
 }
 
 /** A pause before logging more trades after the loss limit or a losing streak. Logging still works. */
-function TiltBanner({ reason, onDismiss }: { reason: string; onDismiss: () => void }) {
+function TiltBanner({ title, body, action, onDismiss }: { title: string; body: string; action?: { label: string; onPress: () => void }; onDismiss: () => void }) {
   const p = usePalette();
   return (
     <View accessibilityRole="alert" style={[styles.tilt, { backgroundColor: alpha(p.warn, 0.1), borderColor: alpha(p.warn, 0.4) }]}>
       <View style={styles.tiltHead}>
         <WarningIcon color={p.warn} size={20} />
         <Txt variant="bodyStrong" style={styles.flex}>
-          Time for a break?
+          {title}
         </Txt>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={onDismiss} hitSlop={10}>
           <Txt variant="smallStrong" color={p.muted}>
@@ -364,8 +397,15 @@ function TiltBanner({ reason, onDismiss }: { reason: string; onDismiss: () => vo
         </Pressable>
       </View>
       <Txt variant="small" color={p.ink}>
-        {reason} Record this trade, then step away before you take another one. Runs like this are when revenge trades happen.
+        {body}
       </Txt>
+      {action && (
+        <Pressable accessibilityRole="button" onPress={action.onPress} hitSlop={8} style={styles.tiltAction}>
+          <Txt variant="smallStrong" color={p.accent}>
+            {action.label}
+          </Txt>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -492,6 +532,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Space.sm,
+  },
+  tiltAction: {
+    alignSelf: 'flex-start',
   },
   result: {
     borderRadius: 14,

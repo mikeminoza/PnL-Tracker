@@ -9,10 +9,11 @@ import { PeriodSheet, PeriodStepper } from '@/components/period-picker';
 import { ScreenHeader } from '@/components/screen-header';
 import { Button, Card, Glow, Pnl, Rule, Segmented, Txt } from '@/components/ui';
 import { formatDay, isValidKey, monthOf, todayKey } from '@/lib/dates';
-import { formatPercent, formatR } from '@/lib/format';
+import { formatPercent, formatPnl, formatR } from '@/lib/format';
 import { netPnl, type Group, type Trade } from '@/lib/pnl';
 import { buildReport, formatReportPeriod, reportPeriod, reportText, shiftReport, type Grade, type Report, type ReportKind } from '@/lib/report';
-import { useTrades } from '@/lib/store';
+import { simulateRules } from '@/lib/simulate';
+import { useTrades, type Settings } from '@/lib/store';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
 function close() {
@@ -63,7 +64,7 @@ export default function ReportScreen() {
     // Most desktop browsers have no share sheet, so copy the text there instead.
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && !navigator.share) return copy();
     try {
-      await Share.share({ message, title: 'PnL Tracker report card' });
+      await Share.share({ message, title: 'Lotling report card' });
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') return;
       await copy();
@@ -118,6 +119,7 @@ export default function ReportScreen() {
         {s.trades > 0 && (
           <>
             <Discipline report={report} />
+            <RulesWorth report={report} settings={settings} />
             <Numbers report={report} />
             <Highlights report={report} />
             {unit === 'week' && <ByDay report={report} />}
@@ -183,6 +185,60 @@ function CheckRow({ label, hit, of }: { label: string; hit: number; of: number }
       <View style={[styles.checkTrack, { backgroundColor: p.sunken }]}>
         <View style={[styles.checkFill, { width: `${share * 100}%`, backgroundColor: color }]} />
       </View>
+    </View>
+  );
+}
+
+const tradesWord = (n: number) => `${n} ${n === 1 ? 'trade' : 'trades'}`;
+
+/** The same trades replayed with each of your rules followed: what breaking them cost, or saved. */
+function RulesWorth({ report, settings }: { report: Report; settings: Settings }) {
+  const p = usePalette();
+  const sim = useMemo(() => simulateRules(report.trades, settings), [report.trades, settings]);
+  if (sim.rules.length === 0) return null;
+  const all = sim.all;
+  return (
+    <View style={styles.section}>
+      <Txt variant="h3">If you’d followed your rules</Txt>
+      <Card>
+        {all && (
+          <>
+            <View style={styles.rulesHero}>
+              <Txt variant="small">With every rule followed</Txt>
+              <Pnl value={all.net} size={Size.h2} weight="heavy" />
+              <Txt variant="small">
+                {all.skipped === 0
+                  ? 'You followed all of them. Nothing to leave out.'
+                  : `Instead of ${formatPnl(sim.actual)}, leaving out ${tradesWord(all.skipped)}.`}
+              </Txt>
+            </View>
+            <Rule style={{ marginHorizontal: Space.lg }} />
+          </>
+        )}
+        {sim.rules.map((r, i) => (
+          <View key={r.key}>
+            {i > 0 && <Rule style={{ marginHorizontal: Space.lg }} />}
+            <View style={styles.row}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Txt variant="bodyStrong">{r.title}</Txt>
+                <Txt variant="small">{r.rule}</Txt>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                {r.skipped === 0 ? (
+                  <Txt variant="smallStrong" color={p.gain}>
+                    Kept it
+                  </Txt>
+                ) : (
+                  <>
+                    <Pnl value={r.diff} size={Size.h3} />
+                    <Txt variant="tiny">{tradesWord(r.skipped)} out</Txt>
+                  </>
+                )}
+              </View>
+            </View>
+          </View>
+        ))}
+      </Card>
     </View>
   );
 }
@@ -350,6 +406,10 @@ const styles = StyleSheet.create({
   checkFill: {
     height: '100%',
     borderRadius: 3,
+  },
+  rulesHero: {
+    padding: Space.lg,
+    gap: 2,
   },
   tiles: {
     flexDirection: 'row',

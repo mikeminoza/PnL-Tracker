@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import { create } from 'zustand';
 
 import { useAvatar, useGame, useMood } from '@/lib/avatar';
@@ -24,11 +24,6 @@ const BAR = [950, 1750] as const;
 const FADE = 350;
 /** Leave once the costume's move has finished, but never later than this. */
 const LONGEST = 3300;
-
-const clamp = (v: number) => Math.max(0, Math.min(1, v));
-const span = (t: number, [a, b]: readonly [number, number]) => clamp((t - a) / (b - a));
-/** Overshoots a little, so the sprout springs up instead of just scaling. */
-const easeOutBack = (k: number) => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -63,32 +58,38 @@ function IntroOverlay({ onDone }: { onDone: () => void }) {
   const look = useAvatar((s) => s.look);
   const { level } = useGame();
   const mood = useMood();
-  const [t, setT] = useState(0);
+  const [smiling, setSmiling] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const leaveAt = Math.min(LONGEST, SMILE + COSTUMES[look.outfit].move.duration + 250);
 
+  // Everything here animates on the UI thread; only the smile and the exit re-render.
   const overlay = useSharedValue(1);
   const pop = useSharedValue(0);
+  const grow = useSharedValue(0);
+  const textIn = useSharedValue(0);
+  const bar = useSharedValue(0);
   const overlayStyle = useAnimatedStyle(() => ({ opacity: overlay.get() }));
   const popStyle = useAnimatedStyle(() => ({
     opacity: Math.min(1, pop.get() * 1.6),
     transform: [{ translateY: (1 - pop.get()) * 36 }, { scale: 0.55 + 0.45 * pop.get() }],
   }));
+  const textStyle = useAnimatedStyle(() => ({ opacity: textIn.get(), transform: [{ translateY: (1 - textIn.get()) * 10 }] }));
+  const progress = level.progress;
+  const barStyle = useAnimatedStyle(() => ({ width: `${progress * bar.get() * 100}%` }), [progress]);
 
-  // One clock drives the sprout, the face, the text and the bar.
   useEffect(() => {
     pop.set(withSpring(1, { damping: 11, stiffness: 140 }));
-    const t0 = Date.now();
-    let frame = 0;
-    const tick = () => {
-      const now = Date.now() - t0;
-      setT(now);
-      if (now < leaveAt) frame = requestAnimationFrame(tick);
-      else setLeaving(true);
+    // The sprout springs up, overshooting a little instead of just scaling.
+    grow.set(withDelay(GROW[0], withTiming(1, { duration: GROW[1] - GROW[0], easing: Easing.out(Easing.back(1.2)) })));
+    textIn.set(withDelay(TEXT[0], withTiming(1, { duration: TEXT[1] - TEXT[0], easing: Easing.linear })));
+    bar.set(withDelay(BAR[0], withTiming(1, { duration: BAR[1] - BAR[0], easing: Easing.out(Easing.cubic) })));
+    const smile = setTimeout(() => setSmiling(true), POP + SMILE);
+    const leave = setTimeout(() => setLeaving(true), leaveAt);
+    return () => {
+      clearTimeout(smile);
+      clearTimeout(leave);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [pop, leaveAt]);
+  }, [pop, grow, textIn, bar, leaveAt]);
 
   useEffect(() => {
     if (!leaving) return;
@@ -97,14 +98,10 @@ function IntroOverlay({ onDone }: { onDone: () => void }) {
     return () => clearTimeout(timer);
   }, [leaving, overlay, onDone]);
 
-  const grow = easeOutBack(span(t, GROW));
   // Opens calm, then shows off its costume's signature move. On a tough day it shows how the
   // day is going once the move is done.
   const final: Face = mood === 'calm' ? 'happy' : mood;
-  const smiling = t >= POP + SMILE;
   const face: Face = !smiling ? 'calm' : final;
-  const textIn = span(t, TEXT);
-  const bar = level.progress * (1 - Math.pow(1 - span(t, BAR), 3));
 
   return (
     <Animated.View style={[StyleSheet.absoluteFill, styles.root, { backgroundColor: p.paper }, overlayStyle]}>
@@ -123,15 +120,15 @@ function IntroOverlay({ onDone }: { onDone: () => void }) {
             glow={tierFor(level.level).glow}
           />
         </Animated.View>
-        <View style={[styles.text, { opacity: textIn, transform: [{ translateY: (1 - textIn) * 10 }] }]}>
+        <Animated.View style={[styles.text, textStyle]}>
           <Txt variant="h2">{greeting()}</Txt>
           <Txt variant="small">
             Level {level.level} · {level.title}
           </Txt>
           <View style={[styles.track, { backgroundColor: p.surface }]}>
-            <View style={[styles.fill, { width: `${bar * 100}%`, backgroundColor: p.gain }]} />
+            <Animated.View style={[styles.fill, { backgroundColor: p.gain }, barStyle]} />
           </View>
-        </View>
+        </Animated.View>
       </View>
     </Animated.View>
   );

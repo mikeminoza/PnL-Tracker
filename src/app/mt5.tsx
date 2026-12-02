@@ -153,7 +153,7 @@ export default function Mt5Screen() {
       <Step n={5} title="Start it">
         <Bullet>In the Navigator, right-click Expert Advisors › Refresh, then drag “PnLTrackerSync” onto any chart and press OK.</Bullet>
         <Bullet>
-          The Experts tab at the bottom of MT5 says “PnL Tracker: added N closed position(s)”. Pull down on Trades in this app to see
+          The Experts tab at the bottom of MT5 says “Lotling: added N closed position(s)”. Pull down on Trades in this app to see
           them.
         </Bullet>
         <Bullet>Keep MT5 running (or use a MetaQuotes VPS) for trades to keep arriving. When it starts again, it catches up.</Bullet>

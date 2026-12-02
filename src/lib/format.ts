@@ -7,6 +7,10 @@ const money = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 
+// Built once: toLocaleString with a locale builds a new formatter on every call.
+const grouped = new Intl.NumberFormat('en-US');
+const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
+
 /** Rounds to cents and removes negative zero. */
 export function cents(n: number): number {
   const r = Math.round(n * 100) / 100;
@@ -42,11 +46,11 @@ export function formatCompactPnl(n: number): string {
 export function formatPrice(n: number): string {
   const fixed = n.toFixed(4).replace(/(\.\d\d\d*?)0+$/, '$1');
   const [int, dec] = fixed.split('.');
-  return `${Number(int).toLocaleString('en-US')}.${dec}`;
+  return `${grouped.format(Number(int))}.${dec}`;
 }
 
 export function formatQty(n: number): string {
-  return n.toLocaleString('en-US', { maximumFractionDigits: 8 });
+  return quantity.format(n);
 }
 
 export function formatPercent(ratio: number): string {

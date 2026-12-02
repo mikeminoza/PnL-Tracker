@@ -1,6 +1,6 @@
 import { addDays, formatMonth, formatSpan, fromKey, monthFirst, monthLast, monthOf, shiftMonth, weekStart, type DateKey } from './dates';
 import { formatMoney, formatPercent, formatPnl, formatR } from './format';
-import { breakdown, dailyTotals, netPnl, summarize, type DayTotal, type Group, type Summary, type Trade } from './pnl';
+import { breakdown, dailyTotals, netPnl, rMultiple, summarize, type DayTotal, type Group, type Summary, type Trade } from './pnl';
 import type { JournalEntry, Settings } from './store';
 
 /**
@@ -81,6 +81,43 @@ export function gradeFor(score: number): Grade {
 
 const within = (trades: Trade[], p: ReportPeriod) => trades.filter((t) => t.date >= p.start && t.date <= p.end);
 
+/**
+ * The discipline checks for a period's trades. `withStop` counts the trades that have an
+ * R-multiple (as Summary.withStop does) and `days` holds their daily totals.
+ */
+function disciplineChecks(
+  trades: Trade[],
+  withStop: number,
+  days: DayTotal[],
+  journal: Record<DateKey, JournalEntry>,
+  settings: Settings,
+): DisciplineCheck[] {
+  const checks: DisciplineCheck[] = [
+    { label: 'Trades with a stop', hit: withStop, of: trades.length },
+    { label: 'Trades with no mistake tagged', hit: trades.filter((t) => t.mistakes.length === 0).length, of: trades.length },
+  ];
+  const limit = settings.dailyLossLimit;
+  if (limit) {
+    checks.push({ label: 'Days inside your loss limit', hit: days.filter((d) => d.net > -limit).length, of: days.length });
+  }
+  checks.push({ label: 'Trading days with a written plan', hit: days.filter((d) => !!journal[d.date]?.plan).length, of: days.length });
+  return checks;
+}
+
+function disciplineScore(checks: DisciplineCheck[]): number | null {
+  const applicable = checks.filter((c) => c.of > 0);
+  return applicable.length ? applicable.reduce((sum, c) => sum + c.hit / c.of, 0) / applicable.length : null;
+}
+
+/** The grade buildReport gives the period, without building the rest of the report card. */
+export function reportGrade(all: Trade[], period: ReportPeriod, journal: Record<DateKey, JournalEntry>, settings: Settings): Grade | null {
+  const trades = within(all, period);
+  let withStop = 0;
+  for (const t of trades) if (rMultiple(t) !== null) withStop++;
+  const score = disciplineScore(disciplineChecks(trades, withStop, [...dailyTotals(trades).values()], journal, settings));
+  return score === null ? null : gradeFor(score);
+}
+
 export function buildReport(all: Trade[], period: ReportPeriod, journal: Record<DateKey, JournalEntry>, settings: Settings): Report {
   const trades = within(all, period);
   const before = within(all, shiftReport(period, -1));
@@ -102,18 +139,8 @@ export function buildReport(all: Trade[], period: ReportPeriod, journal: Record<
   const lastSymbol = symbols[symbols.length - 1];
   const worstSymbol = lastSymbol && lastSymbol.net < 0 ? lastSymbol : null;
 
-  const checks: DisciplineCheck[] = [
-    { label: 'Trades with a stop', hit: summary.withStop, of: trades.length },
-    { label: 'Trades with no mistake tagged', hit: trades.filter((t) => t.mistakes.length === 0).length, of: trades.length },
-  ];
-  const limit = settings.dailyLossLimit;
-  if (limit) {
-    checks.push({ label: 'Days inside your loss limit', hit: days.filter((d) => d.net > -limit).length, of: days.length });
-  }
-  checks.push({ label: 'Trading days with a written plan', hit: days.filter((d) => !!journal[d.date]?.plan).length, of: days.length });
-
-  const applicable = checks.filter((c) => c.of > 0);
-  const score = applicable.length ? applicable.reduce((sum, c) => sum + c.hit / c.of, 0) / applicable.length : null;
+  const checks = disciplineChecks(trades, summary.withStop, days, journal, settings);
+  const score = disciplineScore(checks);
 
   return {
     period,
@@ -138,7 +165,7 @@ export function buildReport(all: Trade[], period: ReportPeriod, journal: Record<
 export function reportText(r: Report): string {
   const s = r.summary;
   const unit = r.period.kind;
-  const lines = [`PnL Tracker report card, ${r.period.kind === 'week' ? 'week of ' : ''}${formatReportPeriod(r.period)}`];
+  const lines = [`Lotling report card, ${r.period.kind === 'week' ? 'week of ' : ''}${formatReportPeriod(r.period)}`];
   if (s.trades === 0) {
     lines.push(`No trades closed this ${unit}.`);
     return lines.join('\n');

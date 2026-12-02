@@ -30,28 +30,41 @@ export function isValidKey(key: string): key is DateKey {
   return toKey(fromKey(key)) === key;
 }
 
+// Date formatters are built once, since building one costs far more than using it. They format a
+// calendar day held as midnight UTC, so the result is the same day the local-time Date names, and a
+// time zone change while the app is open can't move it (a formatter keeps the zone it was built in).
+const utcFormat = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
+const DAY = utcFormat({ weekday: 'short', month: 'short', day: 'numeric' });
+const LONG_DAY = utcFormat({ weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const MONTH_YEAR = utcFormat({ month: 'long', year: 'numeric' });
+const SHORT_MONTH = utcFormat({ month: 'short' });
+const MONTH_DAY = utcFormat({ month: 'short', day: 'numeric' });
+
+/** Formats the calendar day `new Date(year, month, day)` would land on, as toLocaleDateString did. */
+function formatCalendarDay(f: Intl.DateTimeFormat, year: number, month: number, day: number): string {
+  const d = new Date(Date.UTC(year, month, day));
+  // toLocaleDateString's answer for a bad date; format() would throw instead.
+  return Number.isNaN(d.getTime()) ? 'Invalid Date' : f.format(d);
+}
+
+function formatKey(f: Intl.DateTimeFormat, key: DateKey): string {
+  const [y, m, d] = key.split('-').map(Number);
+  return formatCalendarDay(f, y, m - 1, d);
+}
+
 /** "Mon, Nov 30" */
 export function formatDay(key: DateKey): string {
-  return fromKey(key).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatKey(DAY, key);
 }
 
 /** "Monday, November 30, 2026" */
 export function formatLongDay(key: DateKey): string {
-  return fromKey(key).toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  return formatKey(LONG_DAY, key);
 }
 
 /** "November 2026" */
 export function formatMonth(year: number, month: number): string {
-  return new Date(year, month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  return formatCalendarDay(MONTH_YEAR, year, month, 1);
 }
 
 export function daysInMonth(year: number, month: number): number {
@@ -98,19 +111,29 @@ export function monthLast(c: MonthCursor): DateKey {
 
 /** "Nov" */
 export function formatShortMonth(month: number): string {
-  return new Date(2000, month, 1).toLocaleDateString('en-US', { month: 'short' });
+  return formatCalendarDay(SHORT_MONTH, 2000, month, 1);
 }
+
+/** Mondays already worked out, by day. The game groups every trade and entry by week on each change. */
+const mondays = new Map<DateKey, DateKey>();
 
 /** The Monday of the week a day falls in. */
 export function weekStart(key: DateKey): DateKey {
-  return addDays(key, -mondayIndex(fromKey(key)));
+  let monday = mondays.get(key);
+  if (monday === undefined) {
+    monday = addDays(key, -mondayIndex(fromKey(key)));
+    // Decades of trading days fit easily; the cap only guards against unbounded growth.
+    if (mondays.size >= 20_000) mondays.clear();
+    mondays.set(key, monday);
+  }
+  return monday;
 }
 
 /** "Nov 24 – 30", "Nov 28 – Dec 4", or "Dec 29, 2025 – Jan 4, 2026" across a new year. */
 export function formatSpan(start: DateKey, end: DateKey): string {
   const s = fromKey(start);
   const e = fromKey(end);
-  const short = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const short = (d: Date) => formatCalendarDay(MONTH_DAY, d.getFullYear(), d.getMonth(), d.getDate());
   if (start === end) return short(s);
   if (s.getFullYear() !== e.getFullYear()) return `${short(s)}, ${s.getFullYear()} – ${short(e)}, ${e.getFullYear()}`;
   if (s.getMonth() === e.getMonth()) return `${short(s)} – ${e.getDate()}`;

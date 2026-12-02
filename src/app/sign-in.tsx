@@ -2,8 +2,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
 
+import { HelmetMark } from '@/components/brand-mark';
 import { Field, Input, Notice } from '@/components/form';
 import { GoogleIcon } from '@/components/icons';
 import { Button, Glow, Rule, Segmented, Txt } from '@/components/ui';
@@ -81,12 +81,10 @@ export default function SignInScreen() {
         <View style={styles.brand}>
           {/* Decorative: hidden from screen readers on every platform. */}
           <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <Svg width={120} height={36} viewBox="0 0 120 36">
-              <Path d="M2 30 L20 24 L34 27 L52 15 L66 19 L84 8 L98 12 L118 3" stroke={p.gain} strokeWidth={3} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-            </Svg>
+            <HelmetMark height={64} />
           </View>
           <Txt style={[styles.wordmark, { color: p.ink }]} accessibilityRole="header">
-            PnL Tracker
+            Lotling
           </Txt>
           <Txt variant="body" color={p.muted}>
             Log every trade. See what you really made.

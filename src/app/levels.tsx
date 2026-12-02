@@ -8,8 +8,9 @@ import { MascotAvatar, tierFor, type Tier } from '@/components/mascot';
 import { ScreenHeader } from '@/components/screen-header';
 import { Card, Glow, Rule, Txt } from '@/components/ui';
 import { useAvatar, useGame, useMood } from '@/lib/avatar';
+import { useAfterTransition, useStagger } from '@/lib/defer';
 import { formatMoney } from '@/lib/format';
-import { LEVELS, MAX_LEVEL, OUTFITS, sproutStage } from '@/lib/game';
+import { LEVELS, MAX_LEVEL, OUTFITS, sproutStage, type LevelInfo, type Look } from '@/lib/game';
 import { Radius, Space, alpha, usePalette } from '@/lib/theme';
 
 function close() {
@@ -41,6 +42,8 @@ function ranks(): { tier: Tier; levels: number[] }[] {
   return out;
 }
 
+const RANKS = ranks();
+
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 /** Every rank and level: what each needs, what it brings, and where you are. */
@@ -53,7 +56,8 @@ export default function LevelsScreen() {
   const { level } = game;
   const tier = tierFor(level.level);
   const top = LEVELS[MAX_LEVEL - 1].xp;
-  const badgeCostumes = OUTFITS.filter((o) => 'badge' in o.unlock);
+  // The summary shows at once; the ranks, each with a row of avatars, come in one per frame after the screen slides in.
+  const shown = useStagger(RANKS.length, useAfterTransition());
 
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
@@ -78,7 +82,7 @@ export default function LevelsScreen() {
           </View>
         </Card>
 
-        {ranks().map(({ tier: t, levels }) => {
+        {RANKS.slice(0, shown).map(({ tier: t, levels }) => {
           const first = levels[0];
           const lastLevel = levels[levels.length - 1];
           const reached = level.level >= first;
@@ -113,7 +117,7 @@ export default function LevelsScreen() {
                 {levels.map((n, i) => (
                   <View key={n}>
                     {i > 0 && <Rule style={{ marginHorizontal: Space.lg }} />}
-                    <LevelRow n={n} />
+                    <LevelRow n={n} level={level} look={look} />
                   </View>
                 ))}
               </Card>
@@ -121,6 +125,19 @@ export default function LevelsScreen() {
           );
         })}
 
+        {shown === RANKS.length && <BadgeCostumes />}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** The costumes that come from badges instead of levels. */
+function BadgeCostumes() {
+  const p = usePalette();
+  const game = useGame();
+  const badgeCostumes = OUTFITS.filter((o) => 'badge' in o.unlock);
+  return (
+    <>
         <Txt variant="h3" style={styles.sectionTitle}>
           Costumes from badges
         </Txt>
@@ -171,18 +188,14 @@ export default function LevelsScreen() {
           })}
         </Card>
         <Txt variant="tiny">Ranks change your avatar’s badge ring and glow; your sprout grows as you level up. XP comes mostly from how you trade.</Txt>
-      </ScrollView>
-    </View>
+    </>
   );
 }
 
 
 /** One level: its title and XP, what's new there, and whether you're past it, on it, or not there yet. */
-function LevelRow({ n }: { n: number }) {
+function LevelRow({ n, level, look }: { n: number; level: LevelInfo; look: Look }) {
   const p = usePalette();
-  const game = useGame();
-  const look = useAvatar((s) => s.look);
-  const { level } = game;
   const info = LEVELS[n - 1];
   const t = tierFor(n);
   const reached = level.level >= n;

@@ -20,7 +20,7 @@ import { Font, Radius, Size, Space, usePalette, type Palette } from '@/lib/theme
 
 type Variant = 'h1' | 'h2' | 'h3' | 'body' | 'bodyStrong' | 'small' | 'smallStrong' | 'tiny';
 
-const variantStyle = (p: Palette): Record<Variant, TextStyle> => ({
+const makeVariantStyle = (p: Palette): Record<Variant, TextStyle> => ({
   h1: { fontFamily: Font.figures, fontSize: Size.h1, lineHeight: Size.h1 * 1.15, letterSpacing: -0.6, color: p.ink },
   h2: { fontFamily: Font.figures, fontSize: Size.h2, lineHeight: Size.h2 * 1.2, letterSpacing: -0.4, color: p.ink },
   h3: { fontFamily: Font.bodySemi, fontSize: Size.h3, lineHeight: Size.h3 * 1.3, letterSpacing: -0.2, color: p.ink },
@@ -30,6 +30,14 @@ const variantStyle = (p: Palette): Record<Variant, TextStyle> => ({
   smallStrong: { fontFamily: Font.bodyMedium, fontSize: Size.small, lineHeight: Size.small * 1.45, color: p.ink },
   tiny: { fontFamily: Font.body, fontSize: Size.tiny, lineHeight: Size.tiny * 1.4, color: p.muted },
 });
+
+// Built once per palette rather than for every piece of text on every render.
+const variantStyles = new WeakMap<Palette, Record<Variant, TextStyle>>();
+function variantStyle(p: Palette): Record<Variant, TextStyle> {
+  let styles = variantStyles.get(p);
+  if (!styles) variantStyles.set(p, (styles = makeVariantStyle(p)));
+  return styles;
+}
 
 export function Txt({ variant = 'body', color, style, ...rest }: TextProps & { variant?: Variant; color?: string }) {
   const p = usePalette();
@@ -58,8 +66,8 @@ export function Pnl({
   animate?: boolean;
 }) {
   const p = usePalette();
-  const counted = useCountUp(value, { fromZero: true });
-  const shown = animate ? counted : value;
+  // Only figures that ask to count up run the per-frame count; the rest just show their value.
+  const shown = useCountUp(value, { fromZero: true, enabled: animate });
   // The colour follows the real value, so a count-up never flashes the wrong sign.
   const color = p[signTone(value)];
   const fontFamily = weight === 'medium' ? Font.figuresMedium : Font.figures;

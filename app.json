@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "PnL Tracker",
+    "name": "Lotling",
     "slug": "pnl-tracker",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,6 +8,7 @@
     "scheme": "pnltracker",
     "userInterfaceStyle": "dark",
     "ios": {
+      "bundleIdentifier": "com.mikeminoza.pnltracker",
       "icon": "./assets/expo.icon"
     },
     "android": {
@@ -40,11 +41,39 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "PnL Tracker uses Face ID to unlock your trades."
+          "faceIDPermission": "Lotling uses Face ID to unlock your trades."
         }
       ],
       "expo-notifications",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "LotlingToday",
+              "displayName": "Lotling: Today",
+              "description": "Today’s P&L, room left before your loss limit, and any cooldown.",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium"
+                ],
+                "initialLayout": "./src/widgets/today-widget.ios.tsx"
+              },
+              "android": {
+                "minWidth": 110,
+                "minHeight": 110,
+                "targetCellWidth": 2,
+                "targetCellHeight": 2,
+                "resizeMode": "both",
+                "initialLayout": "./src/widgets/today-widget.android.tsx"
+              }
+            }
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

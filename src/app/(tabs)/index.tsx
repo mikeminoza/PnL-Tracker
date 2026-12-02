@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Breakdown } from '@/components/breakdown';
+import { CooldownCard } from '@/components/cooldown-card';
 import { NoTrades } from '@/components/empty-state';
 import { EquityChart } from '@/components/equity-chart';
 import { LevelHeader, WeekChallengesCard } from '@/components/game-cards';
@@ -128,6 +129,7 @@ export default function OverviewScreen() {
       <Glow />
       <View style={styles.gutter}>
         <LevelHeader />
+        <CooldownCard />
         <Card glass style={styles.hero}>
           <Txt variant="small">Net P&L, {description}</Txt>
           <Pnl value={summary.net} size={heroSize} weight="heavy" animate dimCents style={styles.heroFigure} />

@@ -1,10 +1,10 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { StyleSheet, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import { formatDay } from '@/lib/dates';
 import { formatPnl } from '@/lib/format';
-import { useProgress } from '@/lib/motion';
 import type { EquityPoint } from '@/lib/pnl';
 import { Font, Radius, Size, alpha, usePalette } from '@/lib/theme';
 
@@ -24,8 +24,23 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
-  const progress = useProgress(points.map((pt) => `${pt.date}:${pt.value}`).join('|'));
   const onLayout = (e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width));
+
+  // The curve is drawn once, whole; a window sliding open from the left reveals it. Both are
+  // transforms on the UI thread, so the draw-in doesn't rebuild the paths on every frame.
+  const reduce = useReducedMotion();
+  const reveal = useSharedValue(reduce ? 1 : 0);
+  const key = points.map((pt) => `${pt.date}:${pt.value}`).join('|');
+  useEffect(() => {
+    if (reduce) {
+      reveal.set(1);
+      return;
+    }
+    reveal.set(0);
+    reveal.set(withTiming(1, { duration: 900, easing: Easing.out(Easing.cubic) }));
+  }, [key, reduce, reveal]);
+  const windowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -width * (1 - reveal.get()) }] }), [width]);
+  const curveStyle = useAnimatedStyle(() => ({ transform: [{ translateX: width * (1 - reveal.get()) }] }), [width]);
 
   if (points.length < 2) {
     return (
@@ -45,23 +60,11 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
   const y = (v: number) => PAD_TOP + ((max - v) / span) * innerH;
   const zeroY = y(0);
 
-  // Reveal the line up to `progress` of the way across, interpolating into the next segment.
-  const reach = progress * (points.length - 1);
-  const whole = Math.floor(reach);
-  const visible: [number, number][] = points.slice(0, whole + 1).map((pt, i) => [x(i), y(pt.value)]);
-  if (whole < points.length - 1) {
-    const f = reach - whole;
-    const a = points[whole].value;
-    const b = points[whole + 1].value;
-    visible.push([x(whole + f), y(a + (b - a) * f)]);
-  }
-  const line = visible.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`).join(' ');
-  const lastX = visible[visible.length - 1][0];
-  const area = `${line} L${lastX.toFixed(1)},${zeroY.toFixed(1)} L0,${zeroY.toFixed(1)} Z`;
+  const line = points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(pt.value).toFixed(1)}`).join(' ');
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${zeroY.toFixed(1)} L0,${zeroY.toFixed(1)} Z`;
 
   const last = points[points.length - 1];
   const lastColor = last.value >= 0 ? p.gain : p.loss;
-  const done = progress >= 1;
 
   const pick = (e: GestureResponderEvent) => {
     if (!innerW) return;
@@ -89,6 +92,8 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
         onResponderRelease={() => setActive(null)}
         onResponderTerminate={() => setActive(null)}>
         {width > 0 && (
+          <Animated.View style={[styles.window, windowStyle]}>
+          <Animated.View style={curveStyle}>
           <Svg width={width} height={height}>
             <Defs>
               <ClipPath id={`${id}above`}>
@@ -124,13 +129,15 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
                 <Circle cx={x(active)} cy={y(shown.value)} r={9} fill={shown.value >= 0 ? p.gain : p.loss} fillOpacity={0.25} />
                 <Circle cx={x(active)} cy={y(shown.value)} r={4.5} fill={p.ink} />
               </>
-            ) : done ? (
+            ) : (
               <>
                 <Circle cx={x(points.length - 1)} cy={y(last.value)} r={9} fill={lastColor} fillOpacity={0.22} />
                 <Circle cx={x(points.length - 1)} cy={y(last.value)} r={4} fill={lastColor} stroke={p.paper} strokeWidth={1.5} />
               </>
-            ) : null}
+            )}
           </Svg>
+          </Animated.View>
+          </Animated.View>
         )}
 
         {shown && (
@@ -153,6 +160,9 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
 }
 
 const styles = StyleSheet.create({
+  window: {
+    overflow: 'hidden',
+  },
   tip: {
     position: 'absolute',
     top: 0,

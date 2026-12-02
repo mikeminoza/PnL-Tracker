@@ -1,7 +1,8 @@
-import { addDays, todayKey, weekStart, type DateKey } from './dates';
+import { COOLDOWN_TAG } from './cooldown';
+import { addDays, fromKey, todayKey, weekStart, type DateKey } from './dates';
 import { formatMoney, formatPnl } from './format';
-import { netPnl, streaks, type Trade } from './pnl';
-import { buildReport, reportPeriod } from './report';
+import { chronological, netPnl, streaks, type Trade } from './pnl';
+import { reportGrade, reportPeriod } from './report';
 import type { JournalEntry, Settings } from './store';
 
 /**
@@ -98,7 +99,7 @@ export interface Look {
 }
 
 export const NAME_MAX = 16;
-export const DEFAULT_LOOK: Look = { outfit: 'hoodie', name: 'Pip' };
+export const DEFAULT_LOOK: Look = { outfit: 'hoodie', name: 'Lotling' };
 
 export type Unlock = { level: number } | { badge: BadgeId };
 
@@ -162,9 +163,13 @@ export function unlockLabel(unlock: Unlock): string {
 // ---------------------------------------------------------------------------------------------
 // Weekly challenges: three a week, the same three for everyone in a given week
 
-export type ChallengeId = 'stops' | 'setups' | 'plans' | 'reviews' | 'limit' | 'noTilt' | 'lossNotes' | 'greenWeek' | 'goalDay';
+/** Habits: picked from where last week was weakest. */
+type HabitId = 'stops' | 'setups' | 'plans' | 'reviews' | 'limit' | 'noTilt' | 'lossNotes' | 'greenWeek' | 'goalDay';
+/** Patterns: aimed at the costliest leak in the person's own last four weeks, with a parameter (a weekday, symbol, setup or count). */
+type PatternId = 'skipDay' | 'skipSymbol' | 'skipSetup' | 'capTrades' | 'cooldown';
+export type ChallengeId = HabitId | PatternId;
 
-const CHALLENGES: Record<ChallengeId, { title: string; detail: string }> = {
+const CHALLENGES: Record<HabitId, { title: string; detail: string }> = {
   stops: { title: 'Stop on every trade', detail: 'Set a stop loss on every trade this week, with at least 3 trades.' },
   setups: { title: 'Name every setup', detail: 'Tag a setup on every trade this week, with at least 3 trades.' },
   plans: { title: 'Plan ahead', detail: 'Write a pre-market plan in the journal on 3 days this week.' },
@@ -176,7 +181,29 @@ const CHALLENGES: Record<ChallengeId, { title: string; detail: string }> = {
   goalDay: { title: 'Hit your goal', detail: 'Reach your daily goal on at least one day this week.' },
 };
 
-const POOL: ChallengeId[] = ['stops', 'setups', 'plans', 'reviews', 'limit', 'noTilt', 'lossNotes', 'greenWeek', 'goalDay'];
+const POOL: HabitId[] = ['stops', 'setups', 'plans', 'reviews', 'limit', 'noTilt', 'lossNotes', 'greenWeek', 'goalDay'];
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** A challenge's title and rule; pattern challenges fill in their parameter. */
+function describe(id: ChallengeId, param: string | undefined): { title: string; detail: string } {
+  switch (id) {
+    case 'skipDay': {
+      const day = WEEKDAYS[Number(param)] ?? 'that day';
+      return { title: `Sit out ${day}`, detail: `Don’t trade on ${day} this week, and take at least 3 trades on other days.` };
+    }
+    case 'skipSymbol':
+      return { title: `Leave ${param} alone`, detail: `No ${param} trades this week, with at least 3 trades in other symbols.` };
+    case 'skipSetup':
+      return { title: `Bench “${param}”`, detail: `No trades tagged “${param}” this week, with at least 3 trades.` };
+    case 'capTrades':
+      return { title: `${param} trades a day, tops`, detail: `Take no more than ${param} trades on any day this week, trading on at least 2 days.` };
+    case 'cooldown':
+      return { title: 'Honor the cooldown', detail: 'Take no trades during a cooldown this week, with at least 3 trades.' };
+    default:
+      return CHALLENGES[id];
+  }
+}
 
 export const CHALLENGE_XP = 50;
 export const PERFECT_WEEK_XP = 50;
@@ -207,6 +234,8 @@ export interface Challenge {
 export interface Pick {
   id: ChallengeId;
   why: string | null;
+  /** For a pattern challenge: the weekday (0 Sunday – 6), symbol, setup or daily trade cap it's about. */
+  param?: string;
 }
 
 /** Small deterministic PRNG, so a week's challenges are always the same three. */
@@ -272,25 +301,141 @@ function needsFrom(prev: WeekData | undefined, limit: number | null, goal: numbe
 }
 
 /**
+ * Weeks from this Monday on also get one challenge aimed at the costliest pattern in the four
+ * weeks before. Earlier weeks keep the three they always had, so past XP and levels don't move.
+ */
+export const PATTERNS_FROM: DateKey = '2026-12-07';
+export const PATTERN_WEEKS = 4;
+/** A pattern needs at least this many trades behind it before it's worth a challenge. */
+const PATTERN_MIN_TRADES = 4;
+
+export interface Leak {
+  id: PatternId;
+  param?: string;
+  /** What it cost over the four weeks, as a positive amount. */
+  loss: number;
+  why: string;
+}
+
+const ordinal = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
+const SPAN = 'over the last 4 weeks';
+
+/**
+ * Where the last four weeks lost money in a way one week can avoid, costliest first: a weekday, a
+ * symbol, a setup, trades past the Nth of the day, or trades taken during a cooldown. Each needs
+ * enough trades to be more than noise, and a weekday, symbol or setup must leave plenty else to
+ * trade, so no challenge amounts to "stop trading".
+ */
+export function leaksFrom(history: Trade[]): Leak[] {
+  const out: Leak[] = [];
+  const n = history.length;
+  if (n < PATTERN_MIN_TRADES * 2) return out;
+
+  const worstGroup = (keysOf: (t: Trade) => string[], build: (key: string, net: number, count: number) => Leak) => {
+    const groups = new Map<string, { net: number; count: number }>();
+    for (const t of history) {
+      for (const key of keysOf(t)) {
+        const g = groups.get(key) ?? { net: 0, count: 0 };
+        g.net += netPnl(t);
+        g.count++;
+        groups.set(key, g);
+      }
+    }
+    if (groups.size < 2) return;
+    let worst: { key: string; net: number; count: number } | null = null;
+    for (const [key, g] of groups) {
+      if (g.count < PATTERN_MIN_TRADES || g.count > n * 0.6 || g.net >= 0) continue;
+      if (!worst || g.net < worst.net) worst = { key, ...g };
+    }
+    if (worst) out.push(build(worst.key, worst.net, worst.count));
+  };
+
+  worstGroup(
+    (t) => [String(fromKey(t.date).getDay())],
+    (day, net, count) => ({ id: 'skipDay', param: day, loss: -net, why: `${WEEKDAYS[Number(day)]} trades lost ${formatMoney(-net)} ${SPAN} (${count} trades).` }),
+  );
+  worstGroup(
+    (t) => [t.symbol],
+    (symbol, net, count) => ({ id: 'skipSymbol', param: symbol, loss: -net, why: `${symbol} lost ${formatMoney(-net)} ${SPAN} (${count} trades).` }),
+  );
+  worstGroup(
+    (t) => t.setups,
+    (setup, net, count) => ({ id: 'skipSetup', param: setup, loss: -net, why: `“${setup}” trades lost ${formatMoney(-net)} ${SPAN} (${count} trades).` }),
+  );
+
+  // Trades past the Nth of the day: the cap that would have saved the most.
+  const byDay = new Map<DateKey, Trade[]>();
+  for (const t of chronological(history)) {
+    const day = byDay.get(t.date);
+    if (day) day.push(t);
+    else byDay.set(t.date, [t]);
+  }
+  let cap: Leak | null = null;
+  for (let max = 2; max <= 6; max++) {
+    let net = 0;
+    let count = 0;
+    let days = 0;
+    for (const trades of byDay.values()) {
+      if (trades.length <= max) continue;
+      days++;
+      for (const t of trades.slice(max)) {
+        net += netPnl(t);
+        count++;
+      }
+    }
+    if (count < PATTERN_MIN_TRADES || days < 2 || net >= 0) continue;
+    if (!cap || -net > cap.loss) {
+      cap = { id: 'capTrades', param: String(max), loss: -net, why: `Trades after your ${ordinal(max)} of the day lost ${formatMoney(-net)} ${SPAN} (${count} trades).` };
+    }
+  }
+  if (cap) out.push(cap);
+
+  const during = history.filter((t) => t.mistakes.includes(COOLDOWN_TAG));
+  const duringNet = during.reduce((sum, t) => sum + netPnl(t), 0);
+  if (during.length >= 2 && duringNet < 0) {
+    out.push({ id: 'cooldown', loss: -duringNet, why: `${during.length} trades taken during a cooldown lost ${formatMoney(-duringNet)} ${SPAN}.` });
+  }
+
+  return out.sort((a, b) => b.loss - a.loss);
+}
+
+/**
  * The three challenges for the week that starts on `monday`: the ones last week's trades and
  * journal point at most, never last week's three again, and never one that can't be played
  * (no loss limit or daily goal set). A little randomness seeded by the date breaks ties, so a
- * clean week still gets a varied set. The same inputs always give the same three.
+ * clean week still gets a varied set. From PATTERNS_FROM on, when the four weeks before
+ * (`history`) show a costly pattern, the first of the three is aimed at it instead. The same
+ * inputs always give the same three.
  */
-export function pickChallenges(monday: DateKey, prev: WeekData | undefined, lastWeek: ChallengeId[], limit: number | null, goal: number | null): Pick[] {
+export function pickChallenges(
+  monday: DateKey,
+  prev: WeekData | undefined,
+  lastWeek: ChallengeId[],
+  limit: number | null,
+  goal: number | null,
+  history: Trade[] = [],
+): Pick[] {
   const rand = seeded(monday);
   const need = needsFrom(prev, limit, goal);
   const playable = POOL.filter((id) => (id !== 'limit' || !!limit) && (id !== 'goalDay' || !!goal));
   const fresh = playable.filter((id) => !lastWeek.includes(id));
   const pool = fresh.length >= 3 ? fresh : playable;
-  return pool
+  const habits: Pick[] = pool
     .map((id) => ({ id, score: (need[id]?.need ?? 0) + rand() * JITTER }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
     .map(({ id }) => ({ id, why: need[id] && need[id].need >= 0.25 ? need[id].why : null }));
+  if (monday < PATTERNS_FROM) return habits;
+  // Not the same kind of pattern two weeks running, so one stubborn leak doesn't crowd out the rest.
+  const leak = leaksFrom(history).find((l) => !lastWeek.includes(l.id));
+  if (!leak) return habits;
+  return [{ id: leak.id, why: leak.why, param: leak.param }, ...habits.slice(0, 2)];
 }
 
 export interface WeekData {
+  /** The week's Monday, and today (so a weekday still to come isn't judged yet). */
+  start: DateKey;
+  today: DateKey;
   trades: Trade[];
   /** Journal entries in the week, up to today. */
   entries: JournalEntry[];
@@ -301,9 +446,60 @@ export interface WeekData {
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 const needs = (have: number, min: number, what: string) => (have < min ? ` (needs ${min} ${what})` : '');
 
-function evaluate(id: ChallengeId, w: WeekData): Omit<Challenge, 'id' | 'title' | 'detail' | 'why'> {
+type Progress = Omit<Challenge, 'id' | 'title' | 'detail' | 'why'>;
+
+/** "Don't do X this week, with at least 3 trades": broken by the first trade that does X. */
+function avoid(w: WeekData, broke: (t: Trade) => boolean, what: string, brokenLabel: (count: number) => string): Progress {
+  const n = w.trades.length;
+  const bad = w.trades.filter(broke).length;
+  if (bad > 0) return { done: false, available: true, progress: 0, label: brokenLabel(bad) };
+  return {
+    done: n >= 3,
+    available: true,
+    progress: Math.min(n, 3) / 3,
+    label: n === 0 ? 'No trades yet this week' : `${n} ${plural(n, 'trade')}, ${what}${needs(n, 3, 'trades')}`,
+  };
+}
+
+function evaluate(id: ChallengeId, w: WeekData, param?: string): Progress {
   const n = w.trades.length;
   switch (id) {
+    case 'skipDay': {
+      const weekday = Number(param);
+      const name = WEEKDAYS[weekday] ?? 'that day';
+      const date = addDays(w.start, (weekday + 6) % 7);
+      const on = w.trades.filter((t) => t.date === date).length;
+      const others = n - on;
+      if (on > 0) return { done: false, available: true, progress: 0, label: `Traded ${on} ${plural(on, 'time')} on ${name}` };
+      // Done once the day is over without a trade, with enough trades on the other days.
+      const over = date < w.today;
+      return {
+        done: over && others >= 3,
+        available: true,
+        progress: ((over ? 1 : 0) + Math.min(others, 3) / 3) / 2,
+        label: `${over ? `Sat out ${name}` : `${name} still to come`}, ${others} ${plural(others, 'trade')} on other days${needs(others, 3, 'trades')}`,
+      };
+    }
+    case 'skipSymbol':
+      return avoid(w, (t) => t.symbol === param, `none in ${param}`, (k) => `${k} ${param} ${plural(k, 'trade')} this week`);
+    case 'skipSetup':
+      return avoid(w, (t) => !!param && t.setups.includes(param), `none tagged “${param}”`, (k) => `${k} “${param}” ${plural(k, 'trade')} this week`);
+    case 'cooldown':
+      return avoid(w, (t) => t.mistakes.includes(COOLDOWN_TAG), 'none during a cooldown', (k) => `${k} ${plural(k, 'trade')} during a cooldown`);
+    case 'capTrades': {
+      const max = Number(param);
+      const counts = new Map<DateKey, number>();
+      for (const t of w.trades) counts.set(t.date, (counts.get(t.date) ?? 0) + 1);
+      const busiest = Math.max(0, ...counts.values());
+      if (busiest > max) return { done: false, available: true, progress: 0, label: `${busiest} trades on one day` };
+      const days = counts.size;
+      return {
+        done: days >= 2,
+        available: true,
+        progress: Math.min(days, 2) / 2,
+        label: days === 0 ? 'No trading days yet this week' : `${days} ${plural(days, 'day')} at ${max} or fewer${needs(days, 2, 'trading days')}`,
+      };
+    }
     case 'stops':
     case 'setups': {
       const hit = w.trades.filter((t) => (id === 'stops' ? t.stopPrice !== null : t.setups.length > 0)).length;
@@ -383,14 +579,18 @@ function dayNets(trades: Trade[]): number[] {
 /** The longest run of losses inside any single day. */
 function worstLossRun(trades: Trade[]): number {
   const byDay = new Map<DateKey, Trade[]>();
-  for (const t of trades) byDay.set(t.date, [...(byDay.get(t.date) ?? []), t]);
+  for (const t of trades) {
+    const day = byDay.get(t.date);
+    if (day) day.push(t);
+    else byDay.set(t.date, [t]);
+  }
   let worst = 0;
   for (const day of byDay.values()) worst = Math.max(worst, streaks(day).longestLoss);
   return worst;
 }
 
 function weekChallenges(picks: Pick[], w: WeekData): Challenge[] {
-  return picks.map(({ id, why }) => ({ id, ...CHALLENGES[id], ...evaluate(id, w), why }));
+  return picks.map(({ id, why, param }) => ({ id, ...describe(id, param), ...evaluate(id, w, param), why }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -505,11 +705,11 @@ function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings:
 
   // Group by week (Monday start).
   const thisWeek = weekStart(today);
-  const weeks = new Map<DateKey, WeekData>([[thisWeek, { trades: [], entries: [], limit, goal }]]);
+  const weeks = new Map<DateKey, WeekData>([[thisWeek, { start: thisWeek, today, trades: [], entries: [], limit, goal }]]);
   const weekOf = (day: DateKey) => {
     const key = weekStart(day);
     let w = weeks.get(key);
-    if (!w) weeks.set(key, (w = { trades: [], entries: [], limit, goal }));
+    if (!w) weeks.set(key, (w = { start: key, today, trades: [], entries: [], limit, goal }));
     return w;
   };
   for (const t of trades) weekOf(t.date).trades.push(t);
@@ -524,13 +724,18 @@ function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings:
   // Walk every week from the first one with anything in it, so each week's picks can avoid the
   // week before's (even across empty weeks). Each week's picks come from the week before's data.
   const first = [...weeks.keys()].sort()[0] ?? thisWeek;
+  const historyBefore = (monday: DateKey) => {
+    const out: Trade[] = [];
+    for (let k = 1; k <= PATTERN_WEEKS; k++) out.push(...(weeks.get(addDays(monday, -7 * k))?.trades ?? []));
+    return out;
+  };
   let lastWeek: ChallengeId[] = [];
   for (let monday = first; monday <= thisWeek; monday = addDays(monday, 7)) {
     const w = weeks.get(monday);
     const picks =
       monday === thisWeek && locked?.week === thisWeek
         ? locked.picks
-        : pickChallenges(monday, weeks.get(addDays(monday, -7)), lastWeek, limit, goal);
+        : pickChallenges(monday, weeks.get(addDays(monday, -7)), lastWeek, limit, goal, monday < PATTERNS_FROM ? [] : historyBefore(monday));
     lastWeek = picks.map((p) => p.id);
     if (monday === thisWeek) currentPicks = picks;
     if (!w) continue;
@@ -540,7 +745,7 @@ function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings:
     if (done === list.length) perfectWeeks++;
     if (monday === thisWeek) current = list;
     if (w.trades.length >= 3 && w.trades.reduce((sum, t) => sum + netPnl(t), 0) > 0) greenWeeks++;
-    if (w.trades.length >= 3 && buildReport(w.trades, reportPeriod('week', monday), journal, settings).grade === 'A') aWeeks++;
+    if (w.trades.length >= 3 && reportGrade(w.trades, reportPeriod('week', monday), journal, settings) === 'A') aWeeks++;
   }
 
   // Trading days in order, with their net, for the runs.

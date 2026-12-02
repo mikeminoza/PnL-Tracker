@@ -38,7 +38,7 @@ export function SyncStrip() {
     return (
       <Strip color={p.accent}>
         <Txt variant="small" color={p.ink} style={styles.flex} accessibilityLiveRegion="polite">
-          A new version of PnL Tracker is ready.
+          A new version of Lotling is ready.
         </Txt>
         <Action label="Restart" onPress={() => restartIntoUpdate(p.paper)} />
       </Strip>

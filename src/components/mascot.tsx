@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
@@ -10,6 +10,7 @@ import Animated, {
   withSequence,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
@@ -153,8 +154,8 @@ export function Mascot({
   idleMoves?: boolean;
   /** Freeze the costume's move at this point (0 to 1), for still previews. */
   moveAt?: number;
-  /** 0 to 1: how far the sprout has grown in, for the opening animation. */
-  grow?: number;
+  /** 0 to 1: how far the sprout has grown in, for the opening animation. A shared value animates it without redrawing the figure. */
+  grow?: number | SharedValue<number>;
   /** A soft light behind the full figure, usually the rank tier's colour. */
   glow?: string;
   style?: StyleProp<ViewStyle>;
@@ -166,11 +167,18 @@ export function Mascot({
   const view = VIEW[variant];
   const height = (size * view.h) / view.w;
   const costume = COSTUMES[look.outfit];
+  const stage = sproutStage(level);
+  const frozenAt = full && moveAt !== undefined ? moveAt : null;
+  const growing = typeof grow !== 'number';
+  // A figure that can play its move is drawn in layers, so a move only redraws the parts that
+  // move (see "Drawing in layers" below). Still figures, like the costume picker's, stay one drawing.
+  const layered = full && frozenAt === null && (animate || playKey !== undefined || growing);
+  const sproutApart = layered || live || growing;
 
-  const played = useMove(live && full, costume.move.duration, playKey, live && full && idleMoves ? 7500 : null);
-  const move = moveAt !== undefined && full ? { a: moveAt, play: played.play } : played;
-  const moving = move.a !== null;
-  const frame: MoveFrame = moving ? costume.move.frame(move.a!) : {};
+  const shift = useSharedValue<BodyShift>(NO_SHIFT);
+  const motion = useMove(layered && live, costume.move, playKey, layered && live && idleMoves ? 7500 : null, shift);
+  const moving = frozenAt !== null || motion.moving;
+  const frame: MoveFrame = frozenAt !== null ? costume.move.frame(frozenAt) : {};
 
   const [speech, setSpeech] = useState<string | null>(null);
   const idle = useIdleFace(live && !moving, mood);
@@ -215,129 +223,96 @@ export function Mascot({
       sway.set(withRepeat(withSequence(withTiming(1, { duration: 1500, easing: e }), withTiming(-1, { duration: 1500, easing: e })), -1));
     }
   }, [live, sway]);
-  const swayStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${sway.get() * 5}deg` }] }));
-  const origin = `${((60 - view.x) / view.w) * 100}% ${((15 - view.y) / view.h) * 100}%`;
+  // The sprout sways, and grows in for the opening animation, as a view, so neither redraws it.
+  const sproutStyle = useAnimatedStyle(
+    () => ({ transform: [{ rotate: `${sway.get() * 5}deg` }, { scale: typeof grow === 'number' ? grow : grow.get() }] }),
+    [grow],
+  );
+  // The move's shift, tilt and scale, pivoting at the feet, also as a view.
+  const unit = size / view.w;
+  const shiftStyle = useAnimatedStyle(() => {
+    const m = shift.get();
+    return { transform: [{ translateX: m.dx * unit }, { translateY: m.dy * unit }, { rotate: `${m.rot}deg` }, { scale: m.s }] };
+  }, [unit]);
+  /** A point of the drawing as a transform origin. */
+  const at = (x: number, y: number) => `${((x - view.x) / view.w) * 100}% ${((y - view.y) / view.h) * 100}%`;
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const poke = () => {
-    move.play();
+    motion.play();
     setSpeech(costume.line);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setSpeech(null), 1600);
   };
 
-  // Arms: the move's frame, else the pose, else what the costume rests in.
-  const base = POSES[pose];
-  const left: ArmAngles = frame.left ?? (pose === 'cheer' ? base.left : (costume.rest?.left ?? base.left));
-  let right: ArmAngles = frame.right ?? (pose === 'stand' ? (costume.rest?.right ?? base.right) : base.right);
-  if (!moving && pose === 'wave' && waving) right = [right[0], -135];
-  const frontArm = !moving && pose === 'think'; // the hand scratching the helmet goes in front of it
+  const [left, right] = armsFor(pose, costume, frame, waving);
+  const still = (
+    <Still
+      uid={uid}
+      costume={costume}
+      full={full}
+      face={face}
+      glance={idle.glance}
+      left={left}
+      right={right}
+      frontArm={!moving && pose === 'think'}
+      a={frozenAt}
+    />
+  );
+  const canvas = { width: size, height, viewBox: box(view) };
 
-  const lj = armJoints(SHOULDER_L, left);
-  const rj = armJoints(SHOULDER_R, right);
-  const ctx: Ctx = { a: move.a, uid, hands: { left: { at: lj.hand, angle: left[1] }, right: { at: rj.hand, angle: right[1] } } };
-  const body = costume.body;
-  const visor = costume.visor;
-  const leftArm = <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />;
-  const rightArm = <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />;
-
-  // Whole-body motion for the move, pivoting at the feet.
-  const s = frame.scale ?? 1;
-  const transform = `translate(${frame.dx ?? 0} ${frame.dy ?? 0}) rotate(${frame.rot ?? 0} 60 138) translate(60 138) scale(${s}) translate(-60 -138)`;
-
-  const figure = (
-    <Animated.View style={[{ width: size, height }, bodyStyle]}>
-      <Svg width={size} height={height} viewBox={box(view)}>
-        <Defs>
-          <RadialGradient id={`${uid}helmet`} cx="38%" cy="26%" r="78%">
-            <Stop offset="0" stopColor="#FFFFFF" />
-            <Stop offset="0.55" stopColor="#EEF0F6" />
-            <Stop offset="1" stopColor="#BFC2CF" />
-          </RadialGradient>
-          <LinearGradient id={`${uid}visor`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={visor.top} />
-            <Stop offset="1" stopColor={visor.bottom} />
-          </LinearGradient>
-          <RadialGradient id={`${uid}eye`} cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor={visor.glow} stopOpacity={0.55} />
-            <Stop offset="1" stopColor={visor.glow} stopOpacity={0} />
-          </RadialGradient>
-          <LinearGradient id={`${uid}cloth`} x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0" stopColor={body.cloth.light} />
-            <Stop offset="0.3" stopColor={body.cloth.fill} />
-            <Stop offset="0.78" stopColor={body.cloth.fill} />
-            <Stop offset="1" stopColor={body.cloth.shade} />
-          </LinearGradient>
-          <LinearGradient id={`${uid}metal`} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={body.cloth.light} />
-            <Stop offset="0.45" stopColor={body.cloth.fill} />
-            <Stop offset="1" stopColor={body.cloth.deep} />
-          </LinearGradient>
-          <LinearGradient id={`${uid}neck`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={body.cloth.shade} />
-            <Stop offset="1" stopColor={body.cloth.deep} />
-          </LinearGradient>
-          <LinearGradient id={`${uid}legs`} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={body.legs[0]} />
-            <Stop offset="1" stopColor={body.legs[1]} />
-          </LinearGradient>
-          <RadialGradient id={`${uid}shadow`} cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor="#000000" stopOpacity={0.6} />
-            <Stop offset="1" stopColor="#000000" stopOpacity={0} />
-          </RadialGradient>
-          {glow && (
-            <RadialGradient id={`${uid}glow`} cx="50%" cy="50%" r="50%">
-              <Stop offset="0" stopColor={glow} stopOpacity={0.34} />
-              <Stop offset="0.6" stopColor={glow} stopOpacity={0.1} />
-              <Stop offset="1" stopColor={glow} stopOpacity={0} />
-            </RadialGradient>
-          )}
-          <ClipPath id={`${uid}torso`}>
-            <Path d={shapeOf(body)} />
-          </ClipPath>
-          <ClipPath id={`${uid}helmetClip`}>
-            <Rect x={22} y={14} width={76} height={68} rx={33} />
-          </ClipPath>
-        </Defs>
-
-        {glow && full && <Ellipse cx={60} cy={60} rx={64} ry={74} fill={`url(#${uid}glow)`} />}
-        {full && <Ellipse cx={60} cy={139} rx={body.shape === 'sheet' ? 28 : 38} ry={5.5} fill={`url(#${uid}shadow)`} />}
-
-        <G transform={full ? transform : undefined}>
-          {full && costume.back?.(ctx)}
-          {full && <Torso uid={uid} costume={costume} ctx={ctx} />}
-          {full && !moving && leftArm}
-          {full && !moving && !frontArm && rightArm}
-          {full && body.pauldrons && !moving && <Pauldrons uid={uid} />}
-          <Neck uid={uid} body={body} />
-          <Helmet uid={uid} visor={visor} />
-          <EyeGlow uid={uid} face={face} />
-          <G transform={`translate(${idle.glance * 2.6} 0)`}>
-            <FaceParts face={face} />
-          </G>
-          {costume.face?.(ctx)}
-          {costume.head?.(ctx)}
-          {/* During a move the arms come in front of the helmet, so swords, wands and mugs held up stay in view. */}
-          {full && moving && leftArm}
-          {full && (frontArm || moving) && rightArm}
-          {full && body.pauldrons && moving && <Pauldrons uid={uid} />}
-          {(face === 'excited' || face === 'starry') && !moving && <Sparkles />}
-          {face === 'sleepy' && <Zzz />}
-          {full && moving && costume.move.effect?.(move.a!, ctx)}
-        </G>
-      </Svg>
-
-      {/* The sprout has its own layer so it can sway without redrawing the rest. */}
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transformOrigin: origin }, swayStyle]}>
-        <Svg width={size} height={height} viewBox={box(view)}>
-          <G transform={full ? transform : undefined}>
-            <Sprout uid={uid} stage={sproutStage(level)} grow={grow} />
+  let figure: ReactNode;
+  if (layered) {
+    figure = (
+      <Animated.View style={[{ width: size, height }, bodyStyle]}>
+        {/* The glow and the shadow stay put while the figure moves. */}
+        <Svg {...canvas} style={StyleSheet.absoluteFill}>
+          <Backdrop uid={uid} body={costume.body} glow={glow} />
+        </Svg>
+        <Animated.View style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 138) }, shiftStyle]}>
+          {moving && costume.back && <MoveLayer part="back" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
+          <Svg {...canvas} style={StyleSheet.absoluteFill}>
+            <BodyDefs uid={uid} costume={costume} full />
+            {moving ? <MovingBody uid={uid} costume={costume} face={face} /> : still}
+          </Svg>
+          {moving && <MoveLayer part="over" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 15) }, sproutStyle]}>
+            <Svg {...canvas}>
+              <Sprout uid={uid} stage={stage} grow={1} />
+            </Svg>
+          </Animated.View>
+        </Animated.View>
+      </Animated.View>
+    );
+  } else {
+    // Whole-body motion for a frozen move, pivoting at the feet.
+    const s = frame.scale ?? 1;
+    const transform =
+      frozenAt === null ? undefined : `translate(${frame.dx ?? 0} ${frame.dy ?? 0}) rotate(${frame.rot ?? 0} 60 138) translate(60 138) scale(${s}) translate(-60 -138)`;
+    figure = (
+      <Animated.View style={[{ width: size, height }, bodyStyle]}>
+        <Svg {...canvas}>
+          <BodyDefs uid={uid} costume={costume} full={full} />
+          {full && <Backdrop uid={uid} body={costume.body} glow={glow} />}
+          <G transform={transform}>
+            {still}
+            {!sproutApart && <Sprout uid={uid} stage={stage} grow={typeof grow === 'number' ? grow : 1} />}
           </G>
         </Svg>
+        {/* A swaying sprout gets its own layer, so it can move without redrawing the rest. */}
+        {sproutApart && (
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 15) }, sproutStyle]}>
+            <Svg {...canvas}>
+              <G transform={transform}>
+                <Sprout uid={uid} stage={stage} grow={1} />
+              </G>
+            </Svg>
+          </Animated.View>
+        )}
       </Animated.View>
-    </Animated.View>
-  );
+    );
+  }
 
   return (
     <View style={[{ width: size, height }, style]} accessibilityElementsHidden={!interactive} importantForAccessibility={interactive ? 'auto' : 'no-hide-descendants'}>
@@ -440,29 +415,100 @@ export function MascotAvatar({
 // ---------------------------------------------------------------------------------------------
 // Motion
 
+/** The whole body's shift, tilt (degrees, around the feet) and scale during a move. */
+interface BodyShift {
+  dx: number;
+  dy: number;
+  rot: number;
+  s: number;
+}
+
+const NO_SHIFT: BodyShift = { dx: 0, dy: 0, rot: 0, s: 1 };
+const shiftOf = (f: MoveFrame): BodyShift => ({ dx: f.dx ?? 0, dy: f.dy ?? 0, rot: f.rot ?? 0, s: f.scale ?? 1 });
+
 /**
- * Plays a costume's move: `a` runs 0 → 1 over `duration`, then goes back to null. Plays when
- * `playKey` changes (and on first show when given), every `idleEvery` ms, or when asked.
+ * Whether a move is playing, and its progress 0 → 1. The mascot listens for the start and the end;
+ * only the layers drawing the moving parts listen to the progress.
  */
-function useMove(enabled: boolean, duration: number, playKey: unknown, idleEvery: number | null) {
-  const [a, setA] = useState<number | null>(null);
+class MoveClock {
+  private a = 0;
+  private playing = false;
+  private listeners = new Set<() => void>();
+  get = () => this.a;
+  isPlaying = () => this.playing;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  start() {
+    this.a = 0;
+    this.playing = true;
+    this.emit();
+  }
+  set(a: number) {
+    this.a = a;
+    this.emit();
+  }
+  end() {
+    if (!this.playing) return;
+    this.playing = false;
+    this.emit();
+  }
+  private emit() {
+    this.listeners.forEach((listener) => listener());
+  }
+}
+
+/**
+ * Plays a costume's move: its progress runs 0 → 1 over the move's duration. Plays when `playKey`
+ * changes (and on first show when given), every `idleEvery` ms, or when asked.
+ *
+ * Only the start and the end re-render the mascot. In between, each frame sets the body's shift
+ * (applied as a view transform on the UI thread) and ticks the clock, which re-renders just the
+ * small layers with the moving parts.
+ */
+function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idleEvery: number | null, shift: SharedValue<BodyShift>) {
+  const [clock] = useState(() => new MoveClock());
+  const moving = useSyncExternalStore(clock.subscribe, clock.isPlaying, clock.isPlaying);
   const raf = useRef(0);
+  // The costume can change while a move plays (picking a costume plays its move), so ticks read the latest.
+  const current = useRef(move);
+  useEffect(() => {
+    current.current = move;
+  });
+
+  const stop = useCallback(() => {
+    cancelAnimationFrame(raf.current);
+    shift.set(NO_SHIFT);
+    clock.end();
+  }, [clock, shift]);
+
   const play = useCallback(() => {
     if (!enabled) return;
     cancelAnimationFrame(raf.current);
+    shift.set(shiftOf(current.current.frame(0)));
+    clock.start();
     const t0 = Date.now();
     const tick = () => {
-      const k = (Date.now() - t0) / duration;
+      const m = current.current;
+      const k = (Date.now() - t0) / m.duration;
       if (k >= 1) {
-        setA(null);
+        stop();
         return;
       }
-      setA(k);
+      shift.set(shiftOf(m.frame(k)));
+      clock.set(k);
       raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
-  }, [enabled, duration]);
+  }, [enabled, clock, shift, stop]);
+
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(() => {
+    if (!enabled) stop();
+  }, [enabled, stop]);
   useEffect(() => {
     if (playKey !== undefined) play();
   }, [playKey, play]);
@@ -471,7 +517,7 @@ function useMove(enabled: boolean, duration: number, playKey: unknown, idleEvery
     const timer = setInterval(play, idleEvery);
     return () => clearInterval(timer);
   }, [idleEvery, play]);
-  return { a: enabled ? a : null, play };
+  return { clock, moving: enabled && moving, play };
 }
 
 /**
@@ -541,6 +587,241 @@ function useWave(on: boolean): boolean {
     };
   }, [on]);
   return on && out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing in layers
+//
+// react-native-svg redraws a whole <Svg> whenever anything inside it changes, so a figure that
+// plays its move is split up while it moves:
+//
+//   backdrop (glow, shadow)                    never redrawn during a move
+//   └ view moved by the body's shift           a transform on the UI thread, no redraw
+//     ├ back layer: cape, wings, tail…         redrawn each frame (only costumes with a back)
+//     ├ body: torso, neck, helmet, face        drawn once when the move starts
+//     ├ over layer: hat, arms, props, effects  redrawn each frame
+//     └ sprout                                 sways as a view
+//
+// At rest the whole figure is one drawing again (Still), since the arms then sit between the
+// torso and the helmet.
+
+/** Arm angles: the move's frame, else the pose, else what the costume rests in. */
+function armsFor(pose: Pose, costume: Costume, frame: MoveFrame, waving: boolean): [ArmAngles, ArmAngles] {
+  const base = POSES[pose];
+  const left = frame.left ?? (pose === 'cheer' ? base.left : (costume.rest?.left ?? base.left));
+  const right = frame.right ?? (pose === 'stand' ? (costume.rest?.right ?? base.right) : base.right);
+  return [left, waving ? [right[0], -135] : right];
+}
+
+function ctxFor(a: number | null, uid: string, left: ArmAngles, right: ArmAngles): Ctx {
+  const lj = armJoints(SHOULDER_L, left);
+  const rj = armJoints(SHOULDER_R, right);
+  return { a, uid, hands: { left: { at: lj.hand, angle: left[1] }, right: { at: rj.hand, angle: right[1] } } };
+}
+
+/** The whole figure in one drawing: at rest, or frozen at point `a` of its move. */
+function Still({
+  uid,
+  costume,
+  full,
+  face,
+  glance,
+  left,
+  right,
+  frontArm,
+  a,
+}: {
+  uid: string;
+  costume: Costume;
+  full: boolean;
+  face: Face | 'blink';
+  glance: number;
+  left: ArmAngles;
+  right: ArmAngles;
+  /** The hand scratching the helmet goes in front of it. */
+  frontArm: boolean;
+  a: number | null;
+}) {
+  const moving = a !== null;
+  const ctx = ctxFor(a, uid, left, right);
+  const body = costume.body;
+  const leftArm = <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />;
+  const rightArm = <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />;
+  return (
+    <>
+      {full && costume.back?.(ctx)}
+      {full && <Torso uid={uid} costume={costume} ctx={ctx} />}
+      {full && !moving && leftArm}
+      {full && !moving && !frontArm && rightArm}
+      {full && body.pauldrons && !moving && <Pauldrons uid={uid} />}
+      <Helm uid={uid} costume={costume} face={face} glance={glance} ctx={ctx} />
+      {costume.head?.(ctx)}
+      {/* During a move the arms come in front of the helmet, so swords, wands and mugs held up stay in view. */}
+      {full && moving && leftArm}
+      {full && (frontArm || moving) && rightArm}
+      {full && body.pauldrons && moving && <Pauldrons uid={uid} />}
+      {(face === 'excited' || face === 'starry') && !moving && <Sparkles />}
+      {face === 'sleepy' && <Zzz />}
+      {full && a !== null && costume.move.effect?.(a, ctx)}
+    </>
+  );
+}
+
+/** Neck, helmet, face, and what the costume wears over the visor. */
+function Helm({ uid, costume, face, glance, ctx }: { uid: string; costume: Costume; face: Face | 'blink'; glance: number; ctx: Ctx }) {
+  return (
+    <>
+      <Neck uid={uid} body={costume.body} />
+      <Helmet uid={uid} visor={costume.visor} />
+      <EyeGlow uid={uid} face={face} />
+      <G transform={`translate(${glance * 2.6} 0)`}>
+        <FaceParts face={face} />
+      </G>
+      {costume.face?.(ctx)}
+    </>
+  );
+}
+
+/** What holds still during a move: drawn once when it starts. */
+function MovingBody({ uid, costume, face }: { uid: string; costume: Costume; face: Face | 'blink' }) {
+  // Any progress will do: torso pieces only check whether a move is playing (a sheathed sword leaves the belt).
+  const ctx = ctxFor(0, uid, REST_L, REST_R);
+  return (
+    <>
+      <Torso uid={uid} costume={costume} ctx={ctx} />
+      <Helm uid={uid} costume={costume} face={face} glance={0} ctx={ctx} />
+    </>
+  );
+}
+
+/** The moving parts behind the body (`back`) or in front of it (`over`), redrawn on every tick of the move. */
+function MoveLayer({
+  part,
+  clock,
+  uid,
+  costume,
+  pose,
+  face,
+  canvas,
+}: {
+  part: 'back' | 'over';
+  clock: MoveClock;
+  uid: string;
+  costume: Costume;
+  pose: Pose;
+  face: Face | 'blink';
+  canvas: { width: number; height: number; viewBox: string };
+}) {
+  const a = useSyncExternalStore(clock.subscribe, clock.get, clock.get);
+  const [left, right] = armsFor(pose, costume, costume.move.frame(a), false);
+  const ctx = ctxFor(a, uid, left, right);
+  const body = costume.body;
+  return (
+    <Svg {...canvas} style={StyleSheet.absoluteFill} pointerEvents="none">
+      {part === 'back' ? (
+        costume.back?.(ctx)
+      ) : (
+        <>
+          {body.pauldrons && (
+            <Defs>
+              <MetalGradient uid={uid} cloth={body.cloth} />
+            </Defs>
+          )}
+          {costume.head?.(ctx)}
+          <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />
+          <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
+          {body.pauldrons && <Pauldrons uid={uid} />}
+          {face === 'sleepy' && <Zzz />}
+          {costume.move.effect?.(a, ctx)}
+        </>
+      )}
+    </Svg>
+  );
+}
+
+/** Gradients and clips for the figure; the round avatar only needs the helmet's. */
+function BodyDefs({ uid, costume, full }: { uid: string; costume: Costume; full: boolean }) {
+  const { body, visor } = costume;
+  const legs = !body.shape || body.shape === 'torso';
+  return (
+    <Defs>
+      <RadialGradient id={`${uid}helmet`} cx="38%" cy="26%" r="78%">
+        <Stop offset="0" stopColor="#FFFFFF" />
+        <Stop offset="0.55" stopColor="#EEF0F6" />
+        <Stop offset="1" stopColor="#BFC2CF" />
+      </RadialGradient>
+      <LinearGradient id={`${uid}visor`} x1="0" y1="0" x2="0" y2="1">
+        <Stop offset="0" stopColor={visor.top} />
+        <Stop offset="1" stopColor={visor.bottom} />
+      </LinearGradient>
+      <RadialGradient id={`${uid}eye`} cx="50%" cy="50%" r="50%">
+        <Stop offset="0" stopColor={visor.glow} stopOpacity={0.55} />
+        <Stop offset="1" stopColor={visor.glow} stopOpacity={0} />
+      </RadialGradient>
+      {full && !body.metal && (
+        <LinearGradient id={`${uid}cloth`} x1="0" y1="0" x2="1" y2="0">
+          <Stop offset="0" stopColor={body.cloth.light} />
+          <Stop offset="0.3" stopColor={body.cloth.fill} />
+          <Stop offset="0.78" stopColor={body.cloth.fill} />
+          <Stop offset="1" stopColor={body.cloth.shade} />
+        </LinearGradient>
+      )}
+      {(body.metal || body.pauldrons || body.neck === 'gorget') && <MetalGradient uid={uid} cloth={body.cloth} />}
+      {(body.neck === 'hood' || body.neck === 'robeHood') && (
+        <LinearGradient id={`${uid}neck`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={body.cloth.shade} />
+          <Stop offset="1" stopColor={body.cloth.deep} />
+        </LinearGradient>
+      )}
+      {full && legs && (
+        <LinearGradient id={`${uid}legs`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={body.legs[0]} />
+          <Stop offset="1" stopColor={body.legs[1]} />
+        </LinearGradient>
+      )}
+      {full && (
+        <ClipPath id={`${uid}torso`}>
+          <Path d={shapeOf(body)} />
+        </ClipPath>
+      )}
+      <ClipPath id={`${uid}helmetClip`}>
+        <Rect x={22} y={14} width={76} height={68} rx={33} />
+      </ClipPath>
+    </Defs>
+  );
+}
+
+function MetalGradient({ uid, cloth }: { uid: string; cloth: BodyStyle['cloth'] }) {
+  return (
+    <LinearGradient id={`${uid}metal`} x1="0" y1="0" x2="1" y2="1">
+      <Stop offset="0" stopColor={cloth.light} />
+      <Stop offset="0.45" stopColor={cloth.fill} />
+      <Stop offset="1" stopColor={cloth.deep} />
+    </LinearGradient>
+  );
+}
+
+/** The soft light behind the full figure and its shadow on the ground. */
+function Backdrop({ uid, body, glow }: { uid: string; body: BodyStyle; glow?: string }) {
+  return (
+    <>
+      <Defs>
+        <RadialGradient id={`${uid}shadow`} cx="50%" cy="50%" r="50%">
+          <Stop offset="0" stopColor="#000000" stopOpacity={0.6} />
+          <Stop offset="1" stopColor="#000000" stopOpacity={0} />
+        </RadialGradient>
+        {glow && (
+          <RadialGradient id={`${uid}glow`} cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor={glow} stopOpacity={0.34} />
+            <Stop offset="0.6" stopColor={glow} stopOpacity={0.1} />
+            <Stop offset="1" stopColor={glow} stopOpacity={0} />
+          </RadialGradient>
+        )}
+      </Defs>
+      {glow && <Ellipse cx={60} cy={60} rx={64} ry={74} fill={`url(#${uid}glow)`} />}
+      <Ellipse cx={60} cy={139} rx={body.shape === 'sheet' ? 28 : 38} ry={5.5} fill={`url(#${uid}shadow)`} />
+    </>
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
