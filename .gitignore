@@ -18,6 +18,9 @@ expo-env.d.ts
 *.key
 *.mobileprovision
 
+# MT5 EA build output (npm run ea:build); the shipped LotlingSync.ex5 is in public/
+ea/build/
+
 # Metro
 .metro-health-check*
 

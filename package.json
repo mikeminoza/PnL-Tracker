@@ -57,6 +57,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
+    "ea:build": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/build-ea.mjs",
     "typecheck": "tsc --noEmit"
   },
   "private": true

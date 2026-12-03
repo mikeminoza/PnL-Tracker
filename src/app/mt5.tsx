@@ -1,14 +1,16 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View, type TextStyle } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, Share, StyleSheet, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Notice, confirmAction } from '@/components/form';
+import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { ScreenHeader } from '@/components/screen-header';
 import { Button, PressableScale, Rule, Txt } from '@/components/ui';
+import { isValidCode, normalizeCode } from '@/lib/buddy';
 import { friendlyError } from '@/lib/errors';
-import { EA_FILE_NAME, buildEaSource } from '@/lib/mt5-ea';
+import { EA_BINARY_NAME, EA_FILE_NAME, buildEaSource } from '@/lib/mt5-ea';
+import { claimPairingCode, eaDownloadUrl, mt5Error } from '@/lib/mt5-pairing';
 import { createSyncKey, listSyncKeys, revokeSyncKey, saveEaFile, type SyncKey } from '@/lib/sync-keys';
 import { supabasePublishableKey, supabaseUrl } from '@/lib/supabase';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
@@ -21,25 +23,77 @@ function close() {
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/** Connect MetaTrader 5: create a sync key, download the EA, and set it up in MT5 desktop. */
+/** After a code is accepted, the EA collects its key within seconds: look for the new terminal a few times. */
+const RELOAD_AFTER_CLAIM_MS = [3000, 8000, 15000];
+
+/** Starts a normal browser download of the prebuilt EA (web only). */
+function downloadFromSite(url: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = EA_BINARY_NAME;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+/** Connect MetaTrader 5: download the EA, put it on a chart, and type in the code it shows. */
 export default function Mt5Screen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const downloadUrl = eaDownloadUrl();
   const [keys, setKeys] = useState<SyncKey[] | null>(null);
+  const [entry, setEntry] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [paired, setPaired] = useState<string | null>(null);
+  const [showKeySetup, setShowKeySetup] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<'create' | 'download' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const reloads = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const loadKeys = useCallback(() => {
     listSyncKeys()
       .then(setKeys)
-      .catch((e) => setError(`Couldn’t load your sync keys. ${friendlyError(e)}`));
+      .catch((e) => setError(`Couldn’t load your connected terminals. ${friendlyError(e)}`));
   }, []);
 
   useEffect(() => {
     loadKeys();
+    const pending = reloads.current;
+    return () => pending.forEach(clearTimeout);
   }, [loadKeys]);
+
+  const code = normalizeCode(entry);
+  const canConnect = isValidCode(code) && !connecting;
+
+  const connect = async () => {
+    if (!canConnect) return;
+    setConnecting(true);
+    setPairError(null);
+    setPaired(null);
+    try {
+      const { login, server } = await claimPairingCode(code);
+      setEntry('');
+      setPaired(`Code accepted for account ${login} (${server}). The chart says it’s connected within a few seconds.`);
+      reloads.current.forEach(clearTimeout);
+      reloads.current = RELOAD_AFTER_CLAIM_MS.map((ms) => setTimeout(loadKeys, ms));
+    } catch (e) {
+      setPairError(mt5Error(e));
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const shareLink = async (url: string) => {
+    try {
+      await Share.share({ message: url, title: 'Lotling EA for MetaTrader 5' });
+    } catch {
+      await Clipboard.setStringAsync(url);
+      setNotice('Link copied.');
+    }
+  };
 
   const create = async () => {
     setBusy('create');
@@ -55,7 +109,7 @@ export default function Mt5Screen() {
     }
   };
 
-  const download = async () => {
+  const downloadSource = async () => {
     setBusy('download');
     setError(null);
     try {
@@ -72,18 +126,18 @@ export default function Mt5Screen() {
     }
   };
 
-  const revoke = (key: SyncKey) =>
+  const disconnect = (key: SyncKey) =>
     confirmAction({
-      title: 'Revoke this sync key?',
-      message: 'Any EA using it stops sending trades. Trades it already sent stay in your account.',
-      confirmLabel: 'Revoke key',
-      busyLabel: 'Revoking…',
+      title: 'Disconnect this terminal?',
+      message: 'Its EA stops sending trades and shows a new code within 5 minutes. Trades already sent stay in your account.',
+      confirmLabel: 'Disconnect',
+      busyLabel: 'Disconnecting…',
       onConfirm: async () => {
         try {
           await revokeSyncKey(key.id);
           loadKeys();
         } catch (e) {
-          setError(`Couldn’t revoke the key. ${friendlyError(e)}`);
+          setError(`Couldn’t disconnect it. ${friendlyError(e)}`);
         }
       },
     });
@@ -91,6 +145,7 @@ export default function Mt5Screen() {
   return (
     <ScrollView
       style={{ backgroundColor: p.paper }}
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
       <ScreenHeader title="Connect MetaTrader 5" onClose={close} />
       <Txt variant="body" color={p.muted}>
@@ -110,62 +165,78 @@ export default function Mt5Screen() {
       <Notice message={error} />
       <Notice message={notice} tone="info" />
 
-      <Step n={1} title="Create a sync key">
-        <Txt variant="small">
-          The key lets the EA add trades to your account without your password. It’s shown once, so keep the EA file private.
-        </Txt>
-        {newKey ? (
-          <CopyBox value={newKey} label="sync key" />
-        ) : null}
-        <Button
-          label={busy === 'create' ? 'Creating…' : newKey ? 'Create another key' : 'Create sync key'}
-          kind={newKey ? 'secondary' : 'primary'}
-          onPress={create}
-          disabled={busy !== null}
-        />
+      <Step n={1} title="Download the EA">
+        {downloadUrl && Platform.OS === 'web' ? (
+          <>
+            <Txt variant="small">{EA_BINARY_NAME} is ready to use, with nothing to compile.</Txt>
+            <Button label={`Download ${EA_BINARY_NAME}`} onPress={() => downloadFromSite(downloadUrl)} />
+          </>
+        ) : downloadUrl ? (
+          <>
+            <Txt variant="small">Open this address on the computer that runs MT5 to download {EA_BINARY_NAME}:</Txt>
+            <CopyBox value={downloadUrl} label="download address" />
+            <Button label="Share the link" kind="secondary" onPress={() => void shareLink(downloadUrl)} />
+          </>
+        ) : (
+          <Txt variant="small">
+            Open Lotling in a browser on the computer that runs MT5, and download {EA_BINARY_NAME} from this screen.
+          </Txt>
+        )}
       </Step>
 
-      <Step n={2} title="Download the EA">
-        <Txt variant="small">
-          {newKey
-            ? `${EA_FILE_NAME} comes with your new key already filled in.`
-            : `Create a key first and the file comes with it filled in. Without one, you’ll paste a key into the EA’s inputs in MT5.`}
-        </Txt>
-        <Button
-          label={busy === 'download' ? 'Preparing…' : 'Download the EA'}
-          kind={newKey ? 'primary' : 'secondary'}
-          onPress={download}
-          disabled={busy !== null}
-        />
+      <Step n={2} title="Add it to MT5 desktop">
+        <Bullet>In MT5, open File › Open Data Folder, then MQL5 › Experts, and put {EA_BINARY_NAME} there.</Bullet>
+        <Bullet>In the Navigator, right-click Expert Advisors › Refresh. There’s nothing to compile.</Bullet>
       </Step>
 
-      <Step n={3} title="Add it to MT5 desktop">
-        <Bullet>In MT5, open File › Open Data Folder, then MQL5 › Experts, and put {EA_FILE_NAME} there.</Bullet>
-        <Bullet>Back in MT5, press F4 to open MetaEditor, open the file and press F7 (Compile).</Bullet>
-      </Step>
-
-      <Step n={4} title="Allow it to reach your journal">
+      <Step n={3} title="Allow it to reach your journal">
         <Bullet>Open Tools › Options › Expert Advisors and tick “Allow WebRequest for listed URL”.</Bullet>
         <Bullet>Add this address to the list:</Bullet>
         <CopyBox value={supabaseUrl} label="address" />
       </Step>
 
-      <Step n={5} title="Start it">
-        <Bullet>In the Navigator, right-click Expert Advisors › Refresh, then drag “PnLTrackerSync” onto any chart and press OK.</Bullet>
-        <Bullet>
-          The Experts tab at the bottom of MT5 says “Lotling: added N closed position(s)”. Pull down on Trades in this app to see
-          them.
-        </Bullet>
-        <Bullet>Keep MT5 running (or use a MetaQuotes VPS) for trades to keep arriving. When it starts again, it catches up.</Bullet>
+      <Step n={4} title="Drag it onto a chart">
+        <Bullet>Drag “LotlingSync” from the Navigator onto any chart and press OK.</Bullet>
+        <Bullet>The chart shows a code like K7P2-QX9M. Codes last 15 minutes; when one runs out, a new one appears.</Bullet>
+      </Step>
+
+      <Step n={5} title="Type in the code">
+        <Field label="Code from the MT5 chart" hint="8 letters and numbers">
+          <Input
+            value={entry}
+            onChangeText={(v) => {
+              setEntry(v);
+              setPairError(null);
+              setPaired(null);
+            }}
+            onSubmitEditing={() => void connect()}
+            placeholder="K7P2-QX9M"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={16}
+            returnKeyType="go"
+            accessibilityLabel="Code from the MT5 chart"
+            style={styles.codeInput}
+          />
+        </Field>
+        <Notice message={pairError} />
+        <Notice message={paired} tone="info" />
+        <Button label={connecting ? 'Connecting…' : 'Connect'} onPress={() => void connect()} disabled={!canConnect} />
+        <Txt variant="small">
+          Keep MT5 running (or use a MetaQuotes VPS) for trades to keep arriving; when it starts again, it catches up. Each MT5
+          account connects on its own.
+        </Txt>
       </Step>
 
       <Rule />
 
-      <Txt variant="h3">Your sync keys</Txt>
+      <Txt variant="h3">Connected terminals</Txt>
       {keys === null ? (
         <Txt variant="small">Loading…</Txt>
       ) : keys.length === 0 ? (
-        <Txt variant="small">No keys yet.</Txt>
+        <Txt variant="small">None yet.</Txt>
       ) : (
         <View style={[styles.keys, { backgroundColor: p.surface }]}>
           {keys.map((k, i) => (
@@ -175,12 +246,16 @@ export default function Mt5Screen() {
                 <View style={styles.flex}>
                   <Txt variant="bodyStrong">{k.label}</Txt>
                   <Txt variant="tiny">
-                    Created {when(k.createdAt)}, {k.lastUsedAt ? `last sync ${when(k.lastUsedAt)}` : 'not used yet'}
+                    Connected {when(k.createdAt)}, {k.lastUsedAt ? `last seen ${when(k.lastUsedAt)}` : 'not seen yet'}
                   </Txt>
                 </View>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Revoke key created ${when(k.createdAt)}`} onPress={() => revoke(k)} hitSlop={8}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Disconnect ${k.label}, connected ${when(k.createdAt)}`}
+                  onPress={() => disconnect(k)}
+                  hitSlop={8}>
                   <Txt variant="smallStrong" color={p.loss}>
-                    Revoke
+                    Disconnect
                   </Txt>
                 </Pressable>
               </View>
@@ -188,6 +263,45 @@ export default function Mt5Screen() {
           ))}
         </View>
       )}
+
+      <Rule />
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: showKeySetup }}
+        onPress={() => setShowKeySetup((v) => !v)}
+        style={styles.disclosure}>
+        <Txt variant="h3" style={styles.flex}>
+          Using a MetaQuotes VPS, or prefer a sync key?
+        </Txt>
+        <Txt variant="smallStrong" color={p.accent}>
+          {showKeySetup ? 'Hide' : 'Show'}
+        </Txt>
+      </Pressable>
+      {showKeySetup ? (
+        <View style={styles.keySetup}>
+          <Txt variant="small">
+            On a MetaQuotes VPS you can’t see the chart, and the key the EA saves on your computer doesn’t move with it. Put a sync
+            key in the EA’s inputs instead: inputs move to the VPS when you migrate.
+          </Txt>
+          <Bullet>Create a sync key below. It’s shown once, so paste it straight away.</Bullet>
+          <Bullet>When you drag LotlingSync onto a chart, open the Inputs tab and paste the key into SyncKey.</Bullet>
+          <Bullet>Then migrate to the VPS as usual.</Bullet>
+          {newKey ? <CopyBox value={newKey} label="sync key" /> : null}
+          <Button
+            label={busy === 'create' ? 'Creating…' : newKey ? 'Create another key' : 'Create sync key'}
+            kind={newKey ? 'secondary' : 'primary'}
+            onPress={create}
+            disabled={busy !== null}
+          />
+          <Txt variant="small">
+            {newKey
+              ? `Rather read the code? ${EA_FILE_NAME} is the EA’s source, with your new key filled in. Compile it in MetaEditor (F4, then F7).`
+              : `Rather read the code? ${EA_FILE_NAME} is the EA’s source. Compile it in MetaEditor (F4, then F7).`}
+          </Txt>
+          <Button label={busy === 'download' ? 'Preparing…' : 'Download the source'} kind="secondary" onPress={downloadSource} disabled={busy !== null} />
+        </View>
+      ) : null}
 
       <Rule />
       <Txt variant="h3">Rather not run an EA?</Txt>
@@ -300,6 +414,10 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     marginTop: 8,
   },
+  codeInput: {
+    fontFamily: Font.figures,
+    letterSpacing: 2,
+  },
   copyBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -332,5 +450,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Space.md,
     padding: Space.md,
+  },
+  disclosure: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.md,
+  },
+  keySetup: {
+    gap: Space.sm,
+    marginTop: -Space.sm,
   },
 });

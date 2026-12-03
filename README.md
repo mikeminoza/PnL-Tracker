@@ -76,8 +76,9 @@ and the web.
   European dates and `$1,234.50`-style numbers are understood. Rows that match trades you already have are skipped, and
   rows that can't be read are listed with their line number.
 - **MetaTrader 5**: an Expert Advisor sends closed positions automatically (MT5 desktop only), or import MT5's history
-  report (HTML or Excel). MT5 trades use the broker's own profit + commission + swap, and are never stored twice. See
-  [MetaTrader 5](#metatrader-5) below.
+  report (HTML or Excel). The EA is one ready-made file: put it on a chart and type the code it shows into the app, with
+  nothing to compile and no key to copy. MT5 trades use the broker's own profit + commission + swap, and are never
+  stored twice. See [MetaTrader 5](#metatrader-5) below.
 - **Daily goal and loss limit**: set them in Account. On the phone, a notification fires the moment a saved trade
   takes today past either line, once per day each.
 - **Face ID / fingerprint lock** (phone only, per device): asks when the app opens or returns after 30 seconds away.
@@ -261,7 +262,8 @@ Deleting an account removes its card, its code and its pairings with everyone (t
 ## How data is stored and synced
 
 Supabase (Postgres) holds the data, with row level security so each user can only reach their own rows. The tables
-are `trades`, `journal_entries`, `user_settings` and `sync_keys` (for the MT5 EA).
+are `trades`, `journal_entries`, `user_settings`, `sync_keys` (for the MT5 EA), and `mt5_pairings` and
+`mt5_pair_failures` (for connecting the EA with a code).
 
 The app keeps a copy on the device, plus an **outbox** of changes not yet confirmed by the server (`src/lib/store.ts`):
 
@@ -285,6 +287,8 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
       `mt5_ingest` function the EA calls
    4. `20261203000000_buddies.sql`: accountability buddies (cards, invite codes, pairings). See
       [Accountability buddies](#accountability-buddies)
+   5. `20261204000000_mt5_pairing.sql`: connecting the MT5 EA with a code from its chart. See
+      [MetaTrader 5](#metatrader-5)
 3. Copy `.env.example` to `.env.local` and fill in the project URL and **publishable key** from **Connect**. Never
    put the secret key in the app.
 4. Under **Authentication > URL Configuration**:
@@ -320,25 +324,65 @@ The EA runs in **MetaTrader 5 for desktop** (Windows, or Mac with MetaQuotes' in
 The MT5 phone apps can't run Expert Advisors. Trades placed from the phone still come through, as long as a desktop or
 VPS terminal with the EA is logged in to the same account.
 
-1. In the app, create a **sync key** and press **Download the EA**. `PnLTrackerSync.mq5` comes with your project
-   address and key filled in, so keep it private.
-2. In MT5: **File › Open Data Folder › MQL5 › Experts**, put the file there, press **F4** (MetaEditor), open it and press
-   **F7** (Compile).
+1. **Download `LotlingSync.ex5`** from the Connect MetaTrader 5 screen. On the website it's a download button; the phone
+   apps show the address to open on the computer (set `EXPO_PUBLIC_SITE_URL` for that). There's nothing to compile.
+2. In MT5: **File › Open Data Folder › MQL5 › Experts**, put the file there, then in the Navigator right-click
+   **Expert Advisors › Refresh**.
 3. **Tools › Options › Expert Advisors**: tick **Allow WebRequest for listed URL** and add your Supabase project URL.
-4. Drag **PnLTrackerSync** onto any chart. The Experts tab shows "Lotling: added N closed position(s)".
+   The EA says so on the chart if this is missing.
+4. Drag **LotlingSync** onto any chart and press OK. The chart shows a code, such as `K7P2-QX9M`.
+5. Type the code into the app and press **Connect**. Within a few seconds the chart says it's syncing, and the
+   terminal appears under **Connected terminals**.
+
+**How connecting works** (`supabase/migrations/20261204000000_mt5_pairing.sql`):
+
+- The EA asks `mt5_pair_start` for a code (8 letters and numbers, the buddy alphabet) and gets a secret with it that
+  only the EA holds. Codes last 15 minutes; the EA gets a new one when one runs out.
+- The app's `mt5_pair_claim` links the code to the signed-in account and returns the MT5 account number and server.
+  Wrong, expired and used codes get the same answer, and 10 wrong codes in an hour lock that user out for the hour.
+- The EA asks `mt5_pair_poll` every 3 seconds. Once the code is claimed, it gets an ordinary sync key, labelled
+  `MT5 <account> · <server>`. The key is worked out from the EA's secret, so asking again after a lost reply returns
+  the same key; the server keeps only hashes.
+- The EA saves the key in `MQL5\Files\Lotling\key-<account>.txt`, one per MT5 account, so each account (a demo one,
+  say) is connected on its own. Several copies of the EA in one terminal share it.
+- At most 5 codes wait per account and 1,000 overall.
+
+**On a MetaQuotes VPS** there's no chart to read, and files the EA writes don't move with it. Open **Using a MetaQuotes
+VPS, or prefer a sync key?** on the Connect screen, create a sync key, and paste it into the EA's **SyncKey** input
+before migrating: inputs do move. The same section offers the EA's source (`LotlingSync.mq5`) for anyone who'd rather
+compile it themselves.
 
 What the EA does:
 
 - **Timing:** every 30 seconds it sends positions closed since its last successful sync. The first run sends the last
   365 days (`HistoryDays` input).
+- **Check-in:** with nothing new to send, it checks in every 5 minutes. That's how a terminal disconnected in the app
+  finds out (it then shows a new code), and what the app's "last seen" shows.
 - **Partial closes:** positions that are still open wait until they're fully closed.
 - **How each trade is built:** deals are added up into one trade, with a volume-weighted entry and exit, the opening
   deal's stop loss, and profit + commission + swap + fee.
 - **Safety:** it **never places, changes or closes trades**.
 
 It calls the `mt5_ingest` database function with the project's publishable key and the sync key. The function looks
-the key up by its SHA-256 hash (the plain key is never stored) and adds the trades to that key's owner. Keys can be
-revoked in the app.
+the key up by its SHA-256 hash (the plain key is never stored) and adds the trades to that key's owner. **Disconnect**
+in the app deletes the key.
+
+EAs set up before connecting with a code (`PnLTrackerSync`, with a key in their inputs) keep working unchanged.
+
+### Building the EA
+
+`public/LotlingSync.ex5` is built from `src/lib/mt5-ea.ts` with this project's Supabase address and publishable key in
+it. On a Windows computer with MT5:
+
+```bash
+npm run ea:build
+```
+
+It writes `ea/build/LotlingSync.mq5`, compiles it with MetaEditor (`C:\Program Files\MetaTrader 5\MetaEditor64.exe`,
+or wherever the `METAEDITOR` variable points), stops with MetaEditor's errors if there are any, and copies the result to
+`public/`. **Run it again and commit `public/LotlingSync.ex5` whenever `mt5-ea.ts` changes**, and before the first
+deploy: until the file exists, the download gives a "not found" page (`vercel.json` keeps the file out of the app's
+catch-all rewrite, so a missing EA never downloads as the app's HTML).
 
 ### Manual: import an MT5 report
 
@@ -423,6 +467,10 @@ Vercel builds `master` with `vercel.json`: a static export plus a rewrite, so li
 app. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the Vercel project, and add the site's
 address to Supabase's **Site URL** and **Redirect URLs** (`https://<your-site>/**`).
 
+Files in `public/` are served from the site's root, so the MT5 EA downloads from `https://<your-site>/LotlingSync.ex5`
+(see [Building the EA](#building-the-ea)). For the phone apps to show that address, set `EXPO_PUBLIC_SITE_URL` to the
+site's address in `.env.local` and in Expo's `preview` environment.
+
 ## Project layout
 
 ```
@@ -440,7 +488,7 @@ src/
     (tabs)/account.tsx       Account, daily limits, lock, buddies, sign out, delete data
     trade.tsx                Log / edit trade (modal)
     import.tsx               CSV and MT5 report import (modal)
-    mt5.tsx                  Connect MetaTrader 5: sync keys, EA download, setup steps (modal)
+    mt5.tsx                  Connect MetaTrader 5: EA download, setup steps, code entry, connected terminals (modal)
     report.tsx               Weekly / monthly report card and sharing (modal)
     progress.tsx             Avatar, level and XP, costumes, weekly challenges, badges (modal)
     levels.tsx               Levels & ranks: every rank and level, what each brings, where you are (modal)
@@ -468,8 +516,9 @@ src/
     buddy.ts                 accountability buddies: the card, invite codes, keeping your card current
     csv.ts                   CSV parsing, column matching, row → trade conversion
     mt5-report.ts            MT5 history reports (HTML, incl. UTF-16, and Excel) → trades
-    mt5-ea.ts                the Expert Advisor's MQL5 source, filled in per download
-    sync-keys.ts             create / list / revoke sync keys; save the EA file
+    mt5-ea.ts                the Expert Advisor's MQL5 source (built into public/LotlingSync.ex5)
+    mt5-pairing.ts           connecting the EA with the code on its chart; where the EA downloads from
+    sync-keys.ts             create / list / revoke sync keys; save the EA source file
     motion.ts                count-up and draw-in helpers (respect Reduce Motion)
     auth.ts                  session, sign in / up / out, Google, password reset, delete account
     lock.ts                  Face ID / fingerprint lock
@@ -481,6 +530,8 @@ src/
     today-props.ts           what the widget shows, worked out in the app, and its timeline
     publisher.ts             sends it to the widget whenever trades, limits or the lock change
 supabase/migrations/         database schema and security rules, run in order
+scripts/build-ea.mjs         npm run ea:build: compiles the MT5 EA into public/
+public/                      files served from the website's root (LotlingSync.ex5)
 ```
 
 ## Ideas for later
