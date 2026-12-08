@@ -1,31 +1,27 @@
 import { router, useIsFocused } from 'expo-router';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { useAuth } from '@/lib/auth';
 import { useAvatar, useGame } from '@/lib/avatar';
 import { useTrades } from '@/lib/store';
-import { Space, usePalette } from '@/lib/theme';
+import { Space } from '@/lib/theme';
 
 import { Mascot, tierFor } from './mascot';
+import { Skeleton, type SkeletonKind } from './skeleton';
 import { Button, Txt } from './ui';
 
 /**
- * What a tab shows when it has no trades to draw: a spinner during the first
- * load, an error with a retry if that load failed, otherwise an invitation to
- * log the first trade.
+ * What a tab shows when it has no trades to draw: placeholders shaped like the
+ * tab (`loading`) during the first load, an error with a retry if that load
+ * failed, otherwise an invitation to log the first trade.
  */
-export function NoTrades({ title, body }: { title: string; body: string }) {
-  const p = usePalette();
+export function NoTrades({ title, body, loading }: { title: string; body: string; loading: SkeletonKind }) {
   const status = useTrades((s) => s.status);
   const error = useTrades((s) => s.error);
   const userId = useAuth((s) => s.session?.user.id);
 
   if (status === 'idle' || status === 'loading') {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator color={p.accent} accessibilityLabel="Loading your trades" />
-      </View>
-    );
+    return <Skeleton kind={loading} label="Loading your trades" />;
   }
 
   if (status === 'error') {
@@ -77,11 +73,6 @@ const styles = StyleSheet.create({
   },
   mascot: {
     marginBottom: Space.md,
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   body: {
     maxWidth: 340,

@@ -60,7 +60,7 @@ export default function TradesScreen() {
     return (
       <View style={[styles.screen, { paddingTop: insets.top + Space.lg }]}>
         <Glow />
-        <NoTrades title="Every trade, in one list" body="Trades you log show up here grouped by day, newest first." />
+        <NoTrades loading="list" title="Every trade, in one list" body="Trades you log show up here grouped by day, newest first." />
       </View>
     );
   }

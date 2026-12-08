@@ -91,7 +91,7 @@ export default function CalendarScreen() {
     return (
       <View style={[styles.screen, { paddingTop: insets.top + Space.lg }]}>
         <Glow />
-        <NoTrades title="Your month at a glance" body="Each day you trade turns green or red here, shaded by how big the day was." />
+        <NoTrades loading="calendar" title="Your month at a glance" body="Each day you trade turns green or red here, shaded by how big the day was." />
       </View>
     );
   }

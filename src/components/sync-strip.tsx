@@ -2,6 +2,7 @@ import { useUpdates } from 'expo-updates';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { useAuth } from '@/lib/auth';
 import { useTrades } from '@/lib/store';
 import { Space, alpha, usePalette } from '@/lib/theme';
 import { restartIntoUpdate, updatesActive } from '@/lib/updates';
@@ -10,8 +11,9 @@ import { Txt } from './ui';
 
 /**
  * One line above the tab bar, shown only when something needs saying: a change
- * the server refused, changes waiting to upload (and why), or a new version of
- * the app that has downloaded and needs a restart. Sync comes first.
+ * the server refused, changes waiting to upload (and why), a refresh that
+ * failed, or a new version of the app that has downloaded and needs a restart.
+ * Sync comes first.
  */
 export function SyncStrip() {
   const p = usePalette();
@@ -19,6 +21,9 @@ export function SyncStrip() {
   const syncState = useTrades((s) => s.syncState);
   const syncMessage = useTrades((s) => s.syncMessage);
   const rejected = useTrades((s) => s.rejected);
+  const userId = useAuth((s) => s.session?.user.id);
+  // With nothing on screen yet, the tab itself says the first load failed.
+  const shown = useTrades((s) => s.status === 'ready');
   const { isUpdatePending, isRestarting } = useUpdates();
 
   if (rejected.length > 0) {
@@ -34,6 +39,18 @@ export function SyncStrip() {
   }
 
   if (pending === 0) {
+    // A download that failed while trades were already on screen (a pull-to-refresh, coming back
+    // to the app). Offline is left to the offline popup.
+    if (syncState === 'error' && shown && userId) {
+      return (
+        <Strip color={p.loss}>
+          <Txt variant="small" color={p.ink} style={styles.flex} accessibilityLiveRegion="polite">
+            {`Couldn’t refresh your trades. ${syncMessage ?? ''}`.trim()}
+          </Txt>
+          <Action label="Retry" onPress={() => void useTrades.getState().syncFor(userId)} />
+        </Strip>
+      );
+    }
     if (!updatesActive || !isUpdatePending || isRestarting) return null;
     return (
       <Strip color={p.accent}>

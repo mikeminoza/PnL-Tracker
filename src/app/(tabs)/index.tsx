@@ -56,6 +56,7 @@ export default function OverviewScreen() {
       <View style={[styles.screen, { paddingTop: insets.top + Space.lg }]}>
         <Glow />
         <NoTrades
+          loading="overview"
           title="No trades logged yet"
           body="Log a closed trade and this screen fills in with your net P&L, win rate and equity curve."
         />

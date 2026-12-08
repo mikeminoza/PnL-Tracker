@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, Share, StyleSheet, View, type TextStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Share, StyleSheet, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field, Input, Notice, confirmAction } from '@/components/form';
@@ -42,6 +42,7 @@ export default function Mt5Screen() {
   const insets = useSafeAreaInsets();
   const downloadUrl = eaDownloadUrl();
   const [keys, setKeys] = useState<SyncKey[] | null>(null);
+  const [keysError, setKeysError] = useState<string | null>(null);
   const [entry, setEntry] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
@@ -53,11 +54,19 @@ export default function Mt5Screen() {
   const [notice, setNotice] = useState<string | null>(null);
   const reloads = useRef<ReturnType<typeof setTimeout>[]>([]);
 
+  // State only changes once the server answers, so the first load can start straight from an effect.
   const loadKeys = useCallback(() => {
     listSyncKeys()
-      .then(setKeys)
-      .catch((e) => setError(`Couldn’t load your connected terminals. ${friendlyError(e)}`));
+      .then((list) => {
+        setKeys(list);
+        setKeysError(null);
+      })
+      .catch((e) => setKeysError(`Couldn’t load your connected terminals. ${friendlyError(e)}`));
   }, []);
+  const retryKeys = () => {
+    setKeysError(null);
+    loadKeys();
+  };
 
   useEffect(() => {
     loadKeys();
@@ -233,8 +242,19 @@ export default function Mt5Screen() {
       <Rule />
 
       <Txt variant="h3">Connected terminals</Txt>
+      {keys !== null && <Notice message={keysError} />}
       {keys === null ? (
-        <Txt variant="small">Loading…</Txt>
+        keysError ? (
+          <>
+            <Notice message={keysError} />
+            <Button label="Try again" kind="secondary" onPress={retryKeys} />
+          </>
+        ) : (
+          <View style={styles.loading} accessible accessibilityLabel="Loading your connected terminals">
+            <ActivityIndicator color={p.accent} />
+            <Txt variant="small">Loading your terminals…</Txt>
+          </View>
+        )
       ) : keys.length === 0 ? (
         <Txt variant="small">None yet.</Txt>
       ) : (
@@ -444,6 +464,12 @@ const styles = StyleSheet.create({
   },
   keys: {
     borderRadius: 12,
+  },
+  loading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.sm,
+    paddingVertical: Space.sm,
   },
   keyRow: {
     flexDirection: 'row',

@@ -75,8 +75,11 @@ export default function ImportScreen() {
   const [buySellPrices, setBuySellPrices] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imported, setImported] = useState<number | null>(null);
+  /** True from picking a file until it's read: a big report can take a moment to unpack. */
+  const [reading, setReading] = useState(false);
 
   const pick = async () => {
+    if (reading) return;
     setError(null);
     try {
       const result = await DocumentPicker.getDocumentAsync({
@@ -93,6 +96,7 @@ export default function ImportScreen() {
       });
       if (result.canceled) return;
       const asset = result.assets[0];
+      setReading(true);
 
       if (looksLikeMt5ReportFile(asset.name)) {
         const reportRows = readReportRows(await readPickedBytes(asset), asset.name);
@@ -123,6 +127,8 @@ export default function ImportScreen() {
       setBuySellPrices(priceHeaders.some((h) => h.includes('buy') || h.includes('sell')));
     } catch {
       setError('Couldn’t read that file. Use a CSV, or an MT5 report saved as HTML or Excel.');
+    } finally {
+      setReading(false);
     }
   };
 
@@ -179,7 +185,7 @@ export default function ImportScreen() {
             price and exit price. Side, fees, stop, multiplier, setups, mistakes and notes are picked up when they’re there.
           </Txt>
           <Notice message={error} />
-          <Button label="Choose a file" onPress={pick} />
+          <Button label={reading ? 'Reading the file…' : 'Choose a file'} onPress={pick} disabled={reading} />
         </>
       ) : (
         <>
