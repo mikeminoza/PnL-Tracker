@@ -1,7 +1,8 @@
+import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -27,6 +28,7 @@ import {
 } from '@/lib/csv';
 import { useAuth } from '@/lib/auth';
 import { formatDay } from '@/lib/dates';
+import { takeIncomingFile, useIncomingFile } from '@/lib/incoming-file';
 import { findAccount, findPositionsHeader, looksLikeMt5ReportFile, parseMt5Report, readReportRows } from '@/lib/mt5-report';
 import { netPnl, type TradeInput } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
@@ -53,15 +55,65 @@ function close() {
   else router.replace('/trades');
 }
 
-async function readPickedFile(asset: DocumentPicker.DocumentPickerAsset): Promise<string> {
-  // The web gives a browser File; native gives a file:// copy in the cache.
-  if (Platform.OS === 'web' && asset.file) return asset.file.text();
-  return new File(asset.uri).text();
+/** Where a table comes from: a picked file, a file opened with Lotling from another app, or the clipboard. */
+interface Source {
+  kind: 'file' | 'paste';
+  name: string;
+  text: () => Promise<string>;
+  /** Files only: MT5 reports are read as bytes. */
+  bytes?: () => Promise<Uint8Array>;
+  /** Runs once it's been read. */
+  done?: () => void;
 }
 
-async function readPickedBytes(asset: DocumentPicker.DocumentPickerAsset): Promise<Uint8Array> {
-  if (Platform.OS === 'web' && asset.file) return new Uint8Array(await asset.file.arrayBuffer());
-  return new File(asset.uri).bytes();
+function pickedSource(asset: DocumentPicker.DocumentPickerAsset): Source {
+  // The web gives a browser File; native gives a file:// copy in the cache.
+  const web = Platform.OS === 'web' ? asset.file : undefined;
+  if (web) return { kind: 'file', name: asset.name, text: () => web.text(), bytes: async () => new Uint8Array(await web.arrayBuffer()) };
+  const file = new File(asset.uri);
+  return { kind: 'file', name: asset.name, text: () => file.text(), bytes: () => file.bytes() };
+}
+
+/**
+ * A file opened with Lotling from another app: on iOS a file:// copy in Documents/Inbox, deleted once
+ * it's read; on Android a content:// link, named by the app that shared it.
+ */
+function openedSource(uri: string): Source {
+  const file = new File(uri);
+  let name = '';
+  try {
+    name = file.name;
+  } catch {
+    // Named from the link below.
+  }
+  if (!name) {
+    try {
+      name = decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1));
+    } catch {
+      name = '';
+    }
+  }
+  return {
+    kind: 'file',
+    name: name || 'Opened file',
+    text: () => file.text(),
+    bytes: () => file.bytes(),
+    done: () => {
+      if (!uri.includes('/Inbox/')) return;
+      try {
+        file.delete();
+      } catch {
+        // iOS clears its inbox copies itself in time.
+      }
+    },
+  };
+}
+
+/** For a file whose name doesn't say what it is: Excel workbooks are zips, and HTML starts with a tag. */
+function startsLikeReport(bytes: Uint8Array) {
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return true;
+  // Skipping byte-order marks, the zero bytes of UTF-16 and whitespace.
+  return String.fromCharCode(...bytes.subarray(0, 256)).replace(/[^\x21-\x7e]/g, '').startsWith('<');
 }
 
 export default function ImportScreen() {
@@ -88,6 +140,57 @@ export default function ImportScreen() {
   /** True from picking a file until it's read: a big report can take a moment to unpack. */
   const [reading, setReading] = useState(false);
 
+  const showTable = (source: Source, text: string) => {
+    const rows = parseCsv(text);
+    if (source.kind === 'paste' && (rows.length < 2 || rows[0].length < 3)) {
+      setError('That doesn’t look like a table of trades. Copy the rows from a spreadsheet or your broker’s website, header line included, then paste again.');
+      return;
+    }
+    if (rows.length < 2) {
+      setError('That file has no rows under the header line. Export your trades as CSV and try again.');
+      return;
+    }
+    setReport(null);
+    const [headers, ...data] = rows;
+    const guess = guessMapping(headers);
+    const order = guess.date !== undefined ? detectDateOrder(data.map((r) => r[guess.date!] ?? '')) : null;
+    const priceHeaders = [guess.entryPrice, guess.exitPrice].map((i) => (i === undefined ? '' : headers[i].toLowerCase()));
+    setFile({ name: source.name, headers, rows: data, decimal: detectDecimalMark(data.flat()) });
+    setMapping(guess);
+    setLayout(guessLayout(guess));
+    setDateOrder(order ?? 'mdy');
+    setDateOrderKnown(order !== null);
+    setBuySellPrices(priceHeaders.some((h) => h.includes('buy') || h.includes('sell')));
+  };
+
+  const load = async (source: Source) => {
+    setError(null);
+    setImported(null);
+    setReading(true);
+    try {
+      // A name like "trades.csv" says what it is; Android can hand over a file without one.
+      const named = /\.[a-z0-9]{2,5}$/i.test(source.name);
+      const bytes = !named && source.bytes ? await source.bytes() : null;
+      if (source.bytes && (looksLikeMt5ReportFile(source.name) || (bytes !== null && startsLikeReport(bytes)))) {
+        const reportRows = readReportRows(bytes ?? (await source.bytes()), source.name);
+        if (findPositionsHeader(reportRows) < 0) {
+          setError('That file doesn’t look like an MT5 trade history report. In MT5 desktop, open History, right-click, choose Report, and save it as HTML or Excel.');
+          return;
+        }
+        const account = findAccount(reportRows);
+        setFile(null);
+        setReport({ name: source.name, rows: reportRows, account: account ?? '', accountFound: account !== null });
+        return;
+      }
+      showTable(source, await source.text());
+    } catch {
+      setError('Couldn’t read that file. Use a CSV, or an MT5 report saved as HTML or Excel.');
+    } finally {
+      setReading(false);
+      source.done?.();
+    }
+  };
+
   const pick = async () => {
     if (reading) return;
     setError(null);
@@ -105,43 +208,42 @@ export default function ImportScreen() {
         copyToCacheDirectory: true,
       });
       if (result.canceled) return;
-      const asset = result.assets[0];
-      setReading(true);
-
-      if (looksLikeMt5ReportFile(asset.name)) {
-        const reportRows = readReportRows(await readPickedBytes(asset), asset.name);
-        if (findPositionsHeader(reportRows) < 0) {
-          setError('That file doesn’t look like an MT5 trade history report. In MT5 desktop, open History, right-click, choose Report, and save it as HTML or Excel.');
-          return;
-        }
-        const account = findAccount(reportRows);
-        setFile(null);
-        setReport({ name: asset.name, rows: reportRows, account: account ?? '', accountFound: account !== null });
-        return;
-      }
-
-      const rows = parseCsv(await readPickedFile(asset));
-      if (rows.length < 2) {
-        setError('That file has no rows under the header line. Export your trades as CSV and try again.');
-        return;
-      }
-      setReport(null);
-      const [headers, ...data] = rows;
-      const guess = guessMapping(headers);
-      const order = guess.date !== undefined ? detectDateOrder(data.map((r) => r[guess.date!] ?? '')) : null;
-      const priceHeaders = [guess.entryPrice, guess.exitPrice].map((i) => (i === undefined ? '' : headers[i].toLowerCase()));
-      setFile({ name: asset.name, headers, rows: data, decimal: detectDecimalMark(data.flat()) });
-      setMapping(guess);
-      setLayout(guessLayout(guess));
-      setDateOrder(order ?? 'mdy');
-      setDateOrderKnown(order !== null);
-      setBuySellPrices(priceHeaders.some((h) => h.includes('buy') || h.includes('sell')));
+      await load(pickedSource(result.assets[0]));
     } catch {
       setError('Couldn’t read that file. Use a CSV, or an MT5 report saved as HTML or Excel.');
-    } finally {
-      setReading(false);
     }
   };
+
+  // Rows copied from a spreadsheet or a broker's website arrive tab-separated, which parseCsv reads.
+  const paste = async () => {
+    if (reading) return;
+    setError(null);
+    let text = '';
+    try {
+      text = await Clipboard.getStringAsync();
+    } catch {
+      // Treated as nothing to paste.
+    }
+    if (!text.trim()) {
+      // iOS gives an empty clipboard when pasting isn't allowed, so the message covers both.
+      setError('Nothing to paste. Copy the rows first, header line included, and allow pasting if asked.');
+      return;
+    }
+    await load({ kind: 'paste', name: 'Pasted table', text: async () => text });
+  };
+
+  // A file opened with Lotling from another app, whether this screen was already open or not.
+  const incoming = useIncomingFile((s) => s.uri);
+  const openIncoming = useEffectEvent(() => {
+    const uri = takeIncomingFile();
+    if (uri) void load(openedSource(uri));
+  });
+  useEffect(() => {
+    if (!incoming) return;
+    // Started from a callback rather than the effect itself, so its state changes don't render twice.
+    const timer = setTimeout(openIncoming, 0);
+    return () => clearTimeout(timer);
+  }, [incoming]);
 
   const fields = fieldsFor(layout);
   const used = mappingFor(mapping, layout);
@@ -207,7 +309,14 @@ export default function ImportScreen() {
             prices, or one row per buy or sell, the way most brokers export fills. Buys and sells are paired into trades for you.
           </Txt>
           <Notice message={error} />
-          <Button label={reading ? 'Reading the file…' : 'Choose a file'} onPress={pick} disabled={reading} />
+          <Button label={reading ? 'Reading…' : 'Choose a file'} onPress={pick} disabled={reading} />
+          <Button label="Paste a table" kind="secondary" onPress={paste} disabled={reading} />
+          <Txt variant="small">
+            Paste works with rows copied from a spreadsheet or your broker’s website, header line included.
+            {Platform.OS === 'web'
+              ? ''
+              : ' You can also open a CSV, HTML or Excel file with Lotling straight from Files, Mail or your downloads.'}
+          </Txt>
         </>
       ) : (
         <>

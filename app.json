@@ -9,7 +9,24 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "bundleIdentifier": "com.mikeminoza.pnltracker",
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Trade history",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.comma-separated-values-text",
+              "public.tab-separated-values-text",
+              "public.html",
+              "com.microsoft.excel.xls",
+              "org.openxmlformats.spreadsheetml.sheet"
+            ]
+          }
+        ],
+        "LSSupportsOpeningDocumentsInPlace": false
+      }
     },
     "android": {
       "package": "com.mikeminoza.pnltracker",
@@ -19,6 +36,40 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "scheme": "content"
+            },
+            {
+              "mimeType": "text/csv"
+            },
+            {
+              "mimeType": "text/comma-separated-values"
+            },
+            {
+              "mimeType": "application/csv"
+            },
+            {
+              "mimeType": "text/tab-separated-values"
+            },
+            {
+              "mimeType": "text/html"
+            },
+            {
+              "mimeType": "application/vnd.ms-excel"
+            },
+            {
+              "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            }
+          ]
+        }
+      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {

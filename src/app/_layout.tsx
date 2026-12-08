@@ -1,6 +1,6 @@
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -14,6 +14,7 @@ import { SetupNeeded } from '@/components/setup-needed';
 import { startAuthListener, useAuth } from '@/lib/auth';
 import { syncAvatar, useAvatar } from '@/lib/avatar';
 import { useBuddyPublisher } from '@/lib/buddy';
+import { useIncomingFile } from '@/lib/incoming-file';
 import { startLockWatcher, useLock } from '@/lib/lock';
 import { configureNotifications } from '@/lib/notify';
 import { useTrades } from '@/lib/store';
@@ -108,6 +109,7 @@ export default function RootLayout() {
           <OfflineHost hold={!!session && (locked || introPlaying)} />
           <ConfirmHost />
           <BuddyPublisher />
+          <OpenedFile />
         </>
       ) : (
         <SetupNeeded />
@@ -122,5 +124,19 @@ export default function RootLayout() {
  */
 function BuddyPublisher() {
   useBuddyPublisher();
+  return null;
+}
+
+/**
+ * A file opened with Lotling from another app (see src/lib/incoming-file.ts) opens the import screen,
+ * straight away when signed in, or right after signing in. The import screen takes the file itself.
+ */
+function OpenedFile() {
+  const waiting = useIncomingFile((s) => s.uri !== null);
+  const signedIn = useAuth((s) => !!s.session);
+  const pathname = usePathname();
+  useEffect(() => {
+    if (waiting && signedIn && pathname !== '/import') router.push('/import');
+  }, [waiting, signedIn, pathname]);
   return null;
 }

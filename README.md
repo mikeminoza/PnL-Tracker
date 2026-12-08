@@ -101,6 +101,16 @@ and the web.
     listed, and so is a "sell to close" with nothing open before it.
   - Whether a file writes decimals with a dot or a comma is worked out from the numbers that can only be read one way,
     so `1.075` stays 1.075 (a forex price) unless the file is clearly European (`1.234,50`).
+  - **Paste a table**: rows copied from a spreadsheet or a broker's website (header line included) go through the same
+    import. They arrive tab-separated. On iOS 16+ the system asks to allow pasting; a refusal reads as an empty
+    clipboard, so the message covers both.
+  - **Open with Lotling** (iOS and Android builds): a CSV, TSV, HTML or Excel file can be opened straight from Files,
+    Mail or a browser's downloads ("Open in" or the share sheet's app row on iOS, "Open with" on Android). `app.json`
+    declares the document types (`ios.infoPlist`, not opened in place, so iOS hands over a copy in `Documents/Inbox`,
+    deleted once read) and an Android `VIEW` intent filter for `content://` links with those MIME types.
+    `src/app/+native-intent.tsx` keeps the file link (`src/lib/incoming-file.ts`) instead of routing it, the root layout
+    opens the import screen (after sign-in if needed), and the import screen reads it. This changes the native app, so
+    it needs a new build; over-the-air updates can't add it.
 - **MetaTrader 5**: an Expert Advisor sends closed positions automatically (MT5 desktop only), or import MT5's history
   report (HTML or Excel). The EA is one ready-made file: put it on a chart and type the code it shows into the app, with
   nothing to compile and no key to copy. MT5 trades use the broker's own profit + commission + swap, and are never
