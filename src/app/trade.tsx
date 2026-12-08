@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { clockTime, cooldownReason, useNow } from '@/components/cooldown-card';
@@ -51,6 +51,50 @@ function close() {
 }
 
 const numText = (n: number | null) => (n === null || n === 0 ? '' : String(n));
+
+/** The sizing fields a new trade copies from the last trade in its symbol, until the person types in one. */
+type Sizing = 'quantity' | 'multiplier' | 'fees';
+const SIZING: Sizing[] = ['quantity', 'multiplier', 'fees'];
+const BLANK_SIZING: Record<Sizing, string> = { quantity: '', multiplier: '1', fees: '' };
+const SIZING_NAMES: Record<Sizing, string> = { quantity: 'size', multiplier: 'multiplier', fees: 'fees' };
+
+const sizingText = (t: Trade, key: Sizing) => (key === 'fees' ? numText(t.fees) : String(t[key]));
+
+/**
+ * The latest trade in this symbol whose size can be reused. Broker-reported trades are skipped: their
+ * P&L doesn't come from quantity × multiplier, so their numbers wouldn't price a typed-in trade.
+ */
+function lastTradeIn(trades: Trade[], symbol: string): Trade | null {
+  if (!symbol) return null;
+  let last: Trade | null = null;
+  for (const t of trades) {
+    if (t.reportedPnl !== null || t.symbol.toUpperCase() !== symbol) continue;
+    if (!last || t.date > last.date || (t.date === last.date && t.createdAt > last.createdAt)) last = t;
+  }
+  return last;
+}
+
+/** "Size and fees from your last ES trade." */
+function sizedFromText(symbol: string, fields: Sizing[]): string {
+  const names = fields.map((k) => SIZING_NAMES[k]);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  return `${list.charAt(0).toUpperCase()}${list.slice(1)} from your last ${symbol} trade.`;
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** What the closed "More details" section holds, or null when it's all still empty. */
+function detailSummary(form: FormState, locked: boolean): string | null {
+  const parts: string[] = [];
+  const multiplier = form.multiplier.trim();
+  if (!locked && multiplier !== '' && multiplier !== '1') parts.push(`×${multiplier}`);
+  const fees = parseNumber(form.fees);
+  if (form.fees.trim() !== '' && fees > 0) parts.push(`${formatMoney(fees)} fees`);
+  if (form.setups.length > 0) parts.push(form.setups.join(', '));
+  if (form.mistakes.length > 0) parts.push(count(form.mistakes.length, 'mistake'));
+  if (form.note.trim()) parts.push('a note');
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 type Origin = Pick<TradeInput, 'source' | 'externalId' | 'reportedPnl'>;
 const MANUAL: Origin = { source: 'manual', externalId: null, reportedPnl: null };
@@ -103,7 +147,7 @@ function parse(form: FormState, origin: Origin): { input: TradeInput | null; err
 export default function TradeScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ id?: string; date?: string }>();
+  const params = useLocalSearchParams<{ id?: string; date?: string; details?: string }>();
   const trades = useTrades((s) => s.trades);
   const existing = params.id ? trades.find((t) => t.id === params.id) : undefined;
   const addTrade = useTrades((s) => s.addTrade);
@@ -149,6 +193,27 @@ export default function TradeScreen() {
         },
   );
   const [showErrors, setShowErrors] = useState(false);
+  // The quick log shows what's typed every time. The rest stays folded away unless the trade already uses it;
+  // an MT5 trade opens with it out, since tags and a note are most of what can change there. The review's
+  // "Other…" tag asks for it out too (details=1).
+  const [open, setOpen] = useState(
+    () =>
+      params.details === '1' ||
+      (!!existing &&
+        ((existing.source === 'mt5' && existing.reportedPnl !== null) ||
+          existing.setups.length > 0 ||
+          existing.mistakes.length > 0 ||
+          existing.note !== '' ||
+          existing.fees > 0 ||
+          existing.multiplier !== 1)),
+  );
+  // Sizing fields the person typed in themselves, which a symbol change must not overwrite.
+  const [typed, setTyped] = useState<Sizing[]>([]);
+  const [sizedFrom, setSizedFrom] = useState<{ symbol: string; fields: Sizing[] } | null>(null);
+  const entryRef = useRef<TextInputInstance>(null);
+  const exitRef = useRef<TextInputInstance>(null);
+  const quantityRef = useRef<TextInputInstance>(null);
+  const stopRef = useRef<TextInputInstance>(null);
   const settings = useTrades((s) => s.settings);
   const [tiltDismissed, setTiltDismissed] = useState(false);
   // Worked out from the trades already saved, so it describes the day before this one is added.
@@ -162,6 +227,25 @@ export default function TradeScreen() {
   const setDate = (date: DateKey) =>
     setForm((f) => ({ ...f, date, mistakes: prefilled && date !== today ? f.mistakes.filter((m) => m !== COOLDOWN_TAG) : f.mistakes }));
   const untag = () => setForm((f) => ({ ...f, mistakes: f.mistakes.filter((m) => m !== COOLDOWN_TAG) }));
+  const setSizing = (key: Sizing) => (value: string) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    if (!typed.includes(key)) setTyped([...typed, key]);
+  };
+  // A new trade in a symbol traded before starts with that trade's size, multiplier and fees.
+  const setSymbol = (value: string) => {
+    const symbol = value.toUpperCase();
+    if (params.id) return set('symbol')(symbol);
+    const last = lastTradeIn(trades, symbol.trim());
+    const free = SIZING.filter((k) => !typed.includes(k));
+    setForm((f) => {
+      const next = { ...f, symbol };
+      for (const k of free) next[k] = last ? sizingText(last, k) : BLANK_SIZING[k];
+      return next;
+    });
+    const filled = last ? free.filter((k) => sizingText(last, k) !== BLANK_SIZING[k]) : [];
+    setSizedFrom(last && filled.length > 0 ? { symbol: last.symbol, fields: filled } : null);
+  };
+  const sizedFields = sizedFrom ? sizedFrom.fields.filter((k) => !typed.includes(k)) : [];
   const origin: Origin = existing
     ? { source: existing.source, externalId: existing.externalId, reportedPnl: existing.reportedPnl }
     : MANUAL;
@@ -185,6 +269,8 @@ export default function TradeScreen() {
   const save = () => {
     if (!input) {
       setShowErrors(true);
+      // A mistake in a folded-away field has to be visible to be fixed.
+      if (errors.multiplier || errors.fees) setOpen(true);
       return;
     }
     if (isEdit && existing) updateTrade(existing.id, input);
@@ -242,7 +328,7 @@ export default function TradeScreen() {
         <Field label="Symbol" error={visibleErrors.symbol}>
           <Input
             value={form.symbol}
-            onChangeText={(v) => set('symbol')(v.toUpperCase())}
+            onChangeText={setSymbol}
             placeholder="AAPL"
             accessibilityLabel="Symbol"
             autoCapitalize="characters"
@@ -250,8 +336,12 @@ export default function TradeScreen() {
             autoFocus={!isEdit}
             maxLength={16}
             editable={!locked}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => entryRef.current?.focus()}
             style={[styles.symbolInput, locked && styles.locked]}
           />
+          {sizedFrom && sizedFields.length > 0 && <Txt variant="tiny">{sizedFromText(sizedFrom.symbol, sizedFields)}</Txt>}
         </Field>
 
         <Field label="Direction">
@@ -273,31 +363,64 @@ export default function TradeScreen() {
         </Field>
 
         <View style={styles.pair}>
-          <Field label={locked ? 'Volume (lots)' : 'Quantity'} error={visibleErrors.quantity} style={styles.flex}>
-            <Input value={form.quantity} onChangeText={set('quantity')} accessibilityLabel="Quantity" placeholder="100" keyboardType="decimal-pad" editable={!locked} style={locked && styles.locked} />
-          </Field>
-          {!locked && (
-            <Field label="Multiplier" hint="100 for options" error={visibleErrors.multiplier} style={styles.flex}>
-              <Input value={form.multiplier} onChangeText={set('multiplier')} accessibilityLabel="Multiplier" placeholder="1" keyboardType="decimal-pad" />
-            </Field>
-          )}
-        </View>
-
-        <View style={styles.pair}>
           <Field label="Entry price" error={visibleErrors.entryPrice} style={styles.flex}>
-            <Input value={form.entryPrice} onChangeText={set('entryPrice')} accessibilityLabel="Entry price" placeholder="0.00" keyboardType="decimal-pad" editable={!locked} style={locked && styles.locked} />
+            <Input
+              ref={entryRef}
+              value={form.entryPrice}
+              onChangeText={set('entryPrice')}
+              accessibilityLabel="Entry price"
+              placeholder="0.00"
+              keyboardType="decimal-pad"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => exitRef.current?.focus()}
+              editable={!locked}
+              style={locked && styles.locked}
+            />
           </Field>
           <Field label="Exit price" error={visibleErrors.exitPrice} style={styles.flex}>
-            <Input value={form.exitPrice} onChangeText={set('exitPrice')} accessibilityLabel="Exit price" placeholder="0.00" keyboardType="decimal-pad" editable={!locked} style={locked && styles.locked} />
+            <Input
+              ref={exitRef}
+              value={form.exitPrice}
+              onChangeText={set('exitPrice')}
+              accessibilityLabel="Exit price"
+              placeholder="0.00"
+              keyboardType="decimal-pad"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => quantityRef.current?.focus()}
+              editable={!locked}
+              style={locked && styles.locked}
+            />
           </Field>
         </View>
 
         <View style={styles.pair}>
-          <Field label="Stop loss" hint="For R" error={visibleErrors.stopPrice ?? (form.stopPrice ? errors.stopPrice : undefined)} style={styles.flex}>
-            <Input value={form.stopPrice} onChangeText={set('stopPrice')} accessibilityLabel="Stop loss price" placeholder="Optional" keyboardType="decimal-pad" />
+          <Field label={locked ? 'Volume (lots)' : 'Quantity'} error={visibleErrors.quantity} style={styles.flex}>
+            <Input
+              ref={quantityRef}
+              value={form.quantity}
+              onChangeText={setSizing('quantity')}
+              accessibilityLabel="Quantity"
+              placeholder="100"
+              keyboardType="decimal-pad"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => stopRef.current?.focus()}
+              editable={!locked}
+              style={locked && styles.locked}
+            />
           </Field>
-          <Field label="Fees" error={visibleErrors.fees} style={styles.flex}>
-            <Input value={form.fees} onChangeText={set('fees')} accessibilityLabel="Fees and commissions" placeholder="0.00" keyboardType="decimal-pad" editable={!locked} style={locked && styles.locked} />
+          <Field label="Stop loss" hint="For R" error={visibleErrors.stopPrice ?? (form.stopPrice ? errors.stopPrice : undefined)} style={styles.flex}>
+            <Input
+              ref={stopRef}
+              value={form.stopPrice}
+              onChangeText={set('stopPrice')}
+              accessibilityLabel="Stop loss price"
+              placeholder="Optional"
+              keyboardType="decimal-pad"
+              returnKeyType="done"
+            />
           </Field>
         </View>
 
@@ -309,38 +432,63 @@ export default function TradeScreen() {
           )}
         </Field>
 
-        <Field label="Setup" hint="What kind of trade">
-          <TagInput
-            kind="setup"
-            value={form.setups}
-            onChange={set('setups')}
-            suggestions={setupSuggestions}
-            placeholder="e.g. Breakout, VWAP reclaim"
-            accessibilityLabel="Add a setup tag"
-          />
-        </Field>
+        <MoreDetails open={open} onToggle={() => setOpen((o) => !o)} summary={detailSummary(form, locked)} />
 
-        <Field label="Mistakes" hint="What went wrong, if anything">
-          <TagInput
-            kind="mistake"
-            value={form.mistakes}
-            onChange={set('mistakes')}
-            suggestions={mistakeSuggestions}
-            placeholder="e.g. Chased, Moved stop"
-            accessibilityLabel="Add a mistake tag"
-          />
-        </Field>
+        {open && (
+          <>
+            <View style={styles.pair}>
+              {!locked && (
+                <Field label="Multiplier" hint="100 for options" error={visibleErrors.multiplier} style={styles.flex}>
+                  <Input value={form.multiplier} onChangeText={setSizing('multiplier')} accessibilityLabel="Multiplier" placeholder="1" keyboardType="decimal-pad" />
+                </Field>
+              )}
+              <Field label="Fees" error={visibleErrors.fees} style={styles.flex}>
+                <Input
+                  value={form.fees}
+                  onChangeText={setSizing('fees')}
+                  accessibilityLabel="Fees and commissions"
+                  placeholder="0.00"
+                  keyboardType="decimal-pad"
+                  editable={!locked}
+                  style={locked && styles.locked}
+                />
+              </Field>
+            </View>
 
-        <Field label="Note" hint="Optional">
-          <Input
-            value={form.note}
-            onChangeText={set('note')}
-            accessibilityLabel="Note"
-            placeholder="What you saw, what you’d repeat"
-            multiline
-            style={styles.noteInput}
-          />
-        </Field>
+            <Field label="Setup" hint="What kind of trade">
+              <TagInput
+                kind="setup"
+                value={form.setups}
+                onChange={set('setups')}
+                suggestions={setupSuggestions}
+                placeholder="e.g. Breakout, VWAP reclaim"
+                accessibilityLabel="Add a setup tag"
+              />
+            </Field>
+
+            <Field label="Mistakes" hint="What went wrong, if anything">
+              <TagInput
+                kind="mistake"
+                value={form.mistakes}
+                onChange={set('mistakes')}
+                suggestions={mistakeSuggestions}
+                placeholder="e.g. Chased, Moved stop"
+                accessibilityLabel="Add a mistake tag"
+              />
+            </Field>
+
+            <Field label="Note" hint="Optional">
+              <Input
+                value={form.note}
+                onChangeText={set('note')}
+                accessibilityLabel="Note"
+                placeholder="What you saw, what you’d repeat"
+                multiline
+                style={styles.noteInput}
+              />
+            </Field>
+          </>
+        )}
 
         <ResultPanel input={input} />
 
@@ -407,6 +555,30 @@ function TiltBanner({ title, body, action, onDismiss }: { title: string; body: s
         </Pressable>
       )}
     </View>
+  );
+}
+
+/** The fold between the quick log and everything that can wait: multiplier, fees, tags and the note. */
+function MoreDetails({ open, onToggle, summary }: { open: boolean; onToggle: () => void; summary: string | null }) {
+  const p = usePalette();
+  const line = summary ?? 'Multiplier, fees, setup, mistakes, note. Tags can wait for your end-of-day review in the Calendar.';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`More details. ${line}`}
+      accessibilityState={{ expanded: open }}
+      onPress={onToggle}
+      style={({ pressed }) => [styles.more, { backgroundColor: pressed ? p.sunken : p.surface, borderColor: p.rule }]}>
+      <View style={styles.flex}>
+        <Txt variant="bodyStrong">More details</Txt>
+        {(!open || summary) && (
+          <Txt variant="tiny" numberOfLines={2}>
+            {line}
+          </Txt>
+        )}
+      </View>
+      <ChevronIcon color={p.muted} direction={open ? 'up' : 'down'} size={18} />
+    </Pressable>
   );
 }
 
@@ -504,6 +676,16 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     fontFamily: Font.body,
     fontSize: Size.body,
+  },
+  more: {
+    minHeight: 56,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm + 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.md,
   },
   stepper: {
     minHeight: 48,

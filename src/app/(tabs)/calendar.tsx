@@ -8,6 +8,7 @@ import { ChevronIcon } from '@/components/icons';
 import { JournalEditor } from '@/components/journal-editor';
 import { PeriodSheet } from '@/components/period-picker';
 import { useTradeRefresh } from '@/components/refresh';
+import { TagReview } from '@/components/tag-review';
 import { TradeRow } from '@/components/trade-row';
 import { Button, Card, Glow, IconButton, Pnl, PressableScale, Rule, Txt } from '@/components/ui';
 import {
@@ -215,6 +216,8 @@ export default function CalendarScreen() {
           />
         </View>
       )}
+
+      <TagReview key={`tags-${selected}`} day={selected} today={today} style={[styles.gutter, styles.journal]} />
 
       <View style={[styles.gutter, styles.journal]}>
         <JournalEditor key={selected} day={selected} />

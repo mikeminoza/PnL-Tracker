@@ -8,8 +8,12 @@ and the web.
 
 - **Accounts**: email and password, or continue with Google. Password reset by email, and "Change password" in the
   Account tab.
-- **Log a trade**: symbol, long or short, quantity, multiplier, entry, exit, **stop loss**, fees, close date,
-  **setup tags**, **mistake tags** and a note. Net P&L and R update live as you type.
+- **Log a trade**: a quick capture of symbol, long or short, entry, exit, quantity, **stop loss** and close date. Net
+  P&L and R update live as you type.
+  - **More details** folds away the multiplier, fees, **setup tags**, **mistake tags** and a note. It opens by itself
+    when a trade already uses them, and on save if one of them needs fixing.
+  - A symbol you've traded before starts with that trade's size, multiplier and fees (until you type your own).
+  - Tags can wait for the end-of-day review in the Calendar.
 - **Works offline**: every change saves on the phone instantly and uploads in order when the connection returns. A
   strip above the tabs shows anything still waiting, and anything the server refused.
   When the connection drops, a popup says what still works (and, signed out, that signing in needs the internet),
@@ -24,6 +28,9 @@ and the web.
 - **Calendar**: a month grid shaded green or red by daily P&L, the trades for any day, weekly totals, and a **daily
   journal** (a pre-market plan and an end-of-day review). Days with notes get a dot. Tap the month name to jump to any
   month or year. Each week's total opens its report card.
+  - **Tag your trades**: above the journal, the day's trades with no setup yet, each with one-tap setup and mistake
+    tags (your own most used first, then starters like Breakout or Chased). **Other…** opens the trade to type one.
+    A trade tagged there stays in the list until you leave the day, so a wrong tap can be undone.
 - **Trades**: every trade grouped by day, with R and tags, filterable by symbol, tag or note, and by **month or
   year**, with the total for what's shown.
 - **Report card**: a week or a month at a glance, from **Report** on the Overview or the Calendar. Net P&L against the
@@ -60,8 +67,8 @@ and the web.
   - A **rank badge** around the avatar that changes with level: Iron, Bronze, Silver, Gold (with sparkles),
     Diamond, and Legend (a slowly turning rainbow ring). The full figure stands in a glow of the same colour.
   - A **speech bubble** on the Overview: one short line from your own day, most urgent first (the loss limit, a
-    losing run, the goal, a missing morning plan or evening review, how close the next level is, this week's
-    challenges).
+    losing run, the goal, a missing morning plan or evening review, today's trades still without a setup, how close
+    the next level is, this week's challenges).
   - It has a name (Lotling unless you rename it).
   - Idle life: a squash-and-stretch bounce, a swaying sprout, blinks, glances and winks.
   - Three **weekly challenges**, new every Monday, and 13 **badges**, each with its own medal: a notebook for
@@ -130,12 +137,14 @@ no extra tables, it works offline, and history logged before the feature existed
 | All three in one week (bonus) | 50 |
 | Each day with a pre-market plan in the journal | 10 |
 | Each day with an end-of-day review | 10 |
+| Each trading day where every trade has a setup (from 8 December 2026) | 5 |
 | Each trading day inside your loss limit (when one is set) | 5 |
 | Each green week (net profit, at least 3 trades) | 20 |
 | Each day you reach your daily goal (when one is set) | 10 |
 | Each badge | 50 |
 
-Losses never subtract XP.
+Losses never subtract XP. Fully tagged days count only from 8 December 2026, when tagging moved to the review, so
+adding that row didn't hand out XP for old history or move anyone's level.
 
 **Levels**: Rookie (0), Apprentice (100), Trader (300), Pro (600), Veteran (1,000), Ace (1,500), Master (2,200),
 Grandmaster (3,000), Market Wizard (4,000), Legend (5,500). A month of steady journaling lands around level 5.
@@ -503,6 +512,7 @@ src/
     game-cards.tsx           level header and this week's challenges for the Overview
     offline.tsx              the no-internet popup and its short 'Back online'
     cooldown-card.tsx        the Overview card while a cooldown runs, and its countdown
+    tag-review.tsx           the Calendar's "Tag your trades" card for the end-of-day review
     buddy-card.tsx           a buddy's card: mascot, level, grade, challenges, streak
   lib/
     store.ts                 offline-first data store and outbox sync with Supabase

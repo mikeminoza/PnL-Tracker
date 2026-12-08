@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { Platform, StyleSheet, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { useState, type ReactNode, type Ref } from 'react';
+import { Platform, StyleSheet, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { Font, Space, alpha, usePalette } from '@/lib/theme';
 
@@ -36,7 +36,7 @@ export function Field({
   );
 }
 
-export function Input({ style, ...props }: TextInputProps) {
+export function Input({ style, ...props }: TextInputProps & { ref?: Ref<TextInputInstance> }) {
   const p = usePalette();
   const [focused, setFocused] = useState(false);
   return (

@@ -1,4 +1,4 @@
-import { LEVELS, type GameState, type Mood } from './game';
+import { LEVELS, TAGGED_DAY_XP, type GameState, type Mood } from './game';
 
 /**
  * What the avatar says in its speech bubble on the Overview: one short line picked from the
@@ -18,6 +18,8 @@ export interface QuipContext {
   /** Today's journal. */
   hasPlan: boolean;
   hasReview: boolean;
+  /** Today's trades with no setup tag yet. */
+  untaggedToday: number;
   /** Local hour 0–23 and weekday 0 (Sunday) – 6. */
   hour: number;
   weekday: number;
@@ -40,6 +42,10 @@ export function quipFor(c: QuipContext): string {
   if (left !== null && left <= 40) return `Only ${left} XP to ${LEVELS[game.level.level].title}!`;
   if (weekday && c.hour >= 5 && c.hour < 12 && !c.hasPlan && c.todayCount === 0) return 'Morning! Write a quick plan before the open?';
   if (c.todayCount > 0 && c.hour >= 15 && !c.hasReview) return 'Trades are in. Two lines of review?';
+  if (c.untaggedToday > 0 && c.hour >= 15) {
+    const n = c.untaggedToday;
+    return `${n === 1 ? 'One trade' : `${n} trades`} today without a setup. Tag ${n === 1 ? 'it' : 'them'} in the Calendar for +${TAGGED_DAY_XP} XP?`;
+  }
   if (c.mood === 'sleepy') return 'Missed you! Log a trade or jot down a plan.';
   if (c.mood === 'focused') return 'Red day. Stick to the plan, not the P&L.';
   if (c.mood === 'happy') return 'Green day. Nice and steady.';

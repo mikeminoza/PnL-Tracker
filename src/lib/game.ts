@@ -210,6 +210,13 @@ export const PERFECT_WEEK_XP = 50;
 export const PLAN_XP = 10;
 export const REVIEW_XP = 10;
 export const LIMIT_DAY_XP = 5;
+/** A trading day where every trade has a setup, so the review gets tagged and not just written. */
+export const TAGGED_DAY_XP = 5;
+/**
+ * Only days from here on earn TAGGED_DAY_XP. History tagged before it existed doesn't, so adding it
+ * doesn't hand out XP in bulk and move levels people already reached.
+ */
+export const TAGGED_FROM: DateKey = '2026-12-08';
 /** Results: a week that ends in profit (3+ trades), and each day the daily goal is reached. */
 export const GREEN_WEEK_XP = 20;
 export const GOAL_DAY_XP = 10;
@@ -778,11 +785,14 @@ function compute(all: Trade[], journal: Record<DateKey, JournalEntry>, settings:
   const reviews = entries.filter((e) => e.review).length;
   const limitDays = limit ? dayList.filter(([, net]) => net > -limit).length : 0;
   const goalDays = goal ? dayList.filter(([, net]) => net >= goal).length : 0;
+  const untaggedDays = new Set(trades.filter((t) => t.setups.length === 0).map((t) => t.date));
+  const taggedDays = dayList.filter(([day]) => day >= TAGGED_FROM && !untaggedDays.has(day)).length;
   const sources = [
     { label: `${challengesDone} ${plural(challengesDone, 'challenge')} finished`, xp: challengesDone * CHALLENGE_XP },
     { label: `${perfectWeeks} perfect ${plural(perfectWeeks, 'week')}`, xp: perfectWeeks * PERFECT_WEEK_XP },
     { label: `${plans} pre-market ${plural(plans, 'plan')}`, xp: plans * PLAN_XP },
     { label: `${reviews} end-of-day ${plural(reviews, 'review')}`, xp: reviews * REVIEW_XP },
+    { label: `${taggedDays} fully tagged ${plural(taggedDays, 'day')}`, xp: taggedDays * TAGGED_DAY_XP },
     { label: `${limitDays} ${plural(limitDays, 'day')} inside your loss limit`, xp: limitDays * LIMIT_DAY_XP },
     { label: `${greenWeeks} green ${plural(greenWeeks, 'week')}`, xp: greenWeeks * GREEN_WEEK_XP },
     { label: `${goalDays} ${plural(goalDays, 'day')} at your daily goal`, xp: goalDays * GOAL_DAY_XP },

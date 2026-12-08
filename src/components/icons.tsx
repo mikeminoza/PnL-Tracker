@@ -36,7 +36,7 @@ export function PlusIcon({ color, size = 24, strokeWidth = 2.5 }: IconProps) {
   );
 }
 
-const CHEVRONS = { right: 'M9 5l7 7-7 7', left: 'M15 5l-7 7 7 7', down: 'M5 9l7 7 7-7' } as const;
+const CHEVRONS = { right: 'M9 5l7 7-7 7', left: 'M15 5l-7 7 7 7', down: 'M5 9l7 7 7-7', up: 'M5 15l7-7 7 7' } as const;
 
 export function ChevronIcon({ color, size = 20, strokeWidth = 2.25, direction = 'right' }: IconProps & { direction?: keyof typeof CHEVRONS }) {
   return (

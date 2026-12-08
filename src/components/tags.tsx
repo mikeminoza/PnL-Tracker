@@ -36,6 +36,29 @@ export function TagChips({ setups, mistakes }: { setups: string[]; mistakes: str
   );
 }
 
+/** A tag that's on or off with one tap, for tagging trades in the end-of-day review. */
+export function TagToggle({ kind, tag, on, onPress }: { kind: TagKind; tag: string; on: boolean; onPress: () => void }) {
+  const color = useTagColor(kind);
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={`${kind === 'setup' ? 'Setup' : 'Mistake'}: ${tag}`}
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => [
+        styles.chip,
+        {
+          borderWidth: 1,
+          borderColor: on ? color : alpha(color, 0.35),
+          backgroundColor: on ? alpha(color, 0.2) : pressed ? alpha(color, 0.1) : 'transparent',
+        },
+      ]}>
+      <Text style={[styles.chipText, { color }]}>{tag}</Text>
+    </Pressable>
+  );
+}
+
 /**
  * Pick or type tags. Tags already used on other trades show as suggestions,
  * most used first, so the same setup isn't spelled three different ways.

@@ -34,6 +34,8 @@ interface TodayFacts {
   count: number;
   net: number;
   lossRun: number;
+  /** Today's trades with no setup tag yet. */
+  untagged: number;
   /** Any trades or journal entries at all. */
   hasTrades: boolean;
 }
@@ -49,10 +51,14 @@ function todayFacts(trades: Trade[], journal: Record<DateKey, JournalEntry>, set
   if (c && c.trades === trades && c.journal === journal && c.settings === settings && c.today === today) return c.facts;
 
   let count = 0;
+  let untagged = 0;
   // The most recent day with a trade or a journal entry, up to today.
   let last: string | null = null;
   for (const t of trades) {
-    if (t.date === today) count++;
+    if (t.date === today) {
+      count++;
+      if (t.setups.length === 0) untagged++;
+    }
     if (t.date <= today && (!last || t.date > last)) last = t.date;
   }
   const days = Object.keys(journal);
@@ -66,6 +72,7 @@ function todayFacts(trades: Trade[], journal: Record<DateKey, JournalEntry>, set
     count,
     net,
     lossRun,
+    untagged,
     hasTrades: trades.length > 0 || days.length > 0,
   };
   todayCache = { trades, journal, settings, today, facts };
@@ -129,7 +136,7 @@ export function useQuip(): string {
   const today = todayKey();
   const now = new Date();
   const cooldown = useCooldown();
-  const { count, net, lossRun, hasTrades } = todayFacts(trades, journal, settings, today);
+  const { count, net, lossRun, untagged, hasTrades } = todayFacts(trades, journal, settings, today);
   return quipFor({
     game,
     mood,
@@ -140,6 +147,7 @@ export function useQuip(): string {
     limitHit: settings.dailyLossLimit !== null && net <= -settings.dailyLossLimit,
     hasPlan: !!journal[today]?.plan,
     hasReview: !!journal[today]?.review,
+    untaggedToday: untagged,
     hour: now.getHours(),
     weekday: now.getDay(),
     hasTrades,
