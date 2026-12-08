@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
+import { PixelRatio, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -86,12 +86,35 @@ export function tierFor(level: number): Tier {
 // ---------------------------------------------------------------------------------------------
 // Poses
 
+/** A rectangle of the drawing, in its own units. */
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 // The full figure has headroom above it, so moves that rise (flying, hopping, floating) stay in view.
-const VIEW = {
+const VIEW: Record<'full' | 'head', Box> = {
   full: { x: 0, y: -44, w: 120, h: 188 },
   head: { x: 8, y: -18, w: 104, h: 104 },
 };
-const box = (v: (typeof VIEW)['full']) => `${v.x} ${v.y} ${v.w} ${v.h}`;
+const box = (v: Box) => `${v.x} ${v.y} ${v.w} ${v.h}`;
+
+/** The visor and what's worn over it, with room for a beard and the worried sweat drop. */
+const FACE_BOX: Box = { x: 16, y: 10, w: 90, h: 90 };
+/** The sprout at its biggest (drawn at 1.3× around the base of its stem), with its flower and star. */
+const SPROUT_BOX: Box = { x: 30, y: -22, w: 60, h: 40 };
+
+/** The part of `part` inside `view`. */
+function within(part: Box, view: Box): Box {
+  const x = Math.max(part.x, view.x);
+  const y = Math.max(part.y, view.y);
+  return { x, y, w: Math.min(part.x + part.w, view.x + view.w) - x, h: Math.min(part.y + part.h, view.y + view.h) - y };
+}
+
+/** A point of the drawing as a transform origin for a view covering `part`. */
+const pivot = (part: Box, x: number, y: number) => `${((x - part.x) / part.w) * 100}% ${((y - part.y) / part.h) * 100}%`;
 
 export type Pose = 'stand' | 'wave' | 'cheer' | 'think';
 
@@ -101,6 +124,9 @@ const POSES: Record<Pose, { left: ArmAngles; right: ArmAngles }> = {
   cheer: { left: [128, 158], right: [-128, -158] },
   think: { left: REST_L, right: [-118, 165] },
 };
+
+/** A hand raised to wave or scratch the helmet comes in front of the helmet, so it can move without redrawing the figure. */
+const rightArmInFront = (pose: Pose) => pose === 'wave' || pose === 'think';
 
 /** The pose that fits a mood: waving on a green day, cheering at the goal, head-scratching while planning. */
 export function poseFor(mood: Face): Pose {
@@ -143,7 +169,7 @@ interface MascotProps {
   playKey?: string | number;
   /** Play the costume's move every few seconds while animated. */
   idleMoves?: boolean;
-  /** Freeze the costume's move at this point (0 to 1), for still previews. */
+  /** Freeze the costume's move at this point (0 to 1), for still previews. The figure is then still. */
   moveAt?: number;
   /** 0 to 1: how far the sprout has grown in, for the opening animation. A shared value animates it without redrawing the figure. */
   grow?: number | SharedValue<number>;
@@ -153,14 +179,15 @@ interface MascotProps {
 }
 
 /**
- * A figure that can't move (a costume preview, a list avatar, anything under Reduce Motion) is a
- * plain memoized drawing without the animation machinery, so a screen full of them stays cheap
- * and they only redraw when what they show changes. Anything that can move is the live figure.
+ * A figure that can't move (a costume preview, a list avatar, one frozen partway through its move,
+ * anything under Reduce Motion) is a plain memoized drawing without the animation machinery, so a
+ * screen full of them stays cheap and they only redraw when what they show changes. Anything
+ * that can move is the live figure.
  */
 export const Mascot = memo(function Mascot(props: MascotProps) {
   const reduce = useReducedMotion();
-  const { animate = false, interactive = false, playKey, grow = 1 } = props;
-  const still = !interactive && typeof grow === 'number' && (reduce || (!animate && playKey === undefined));
+  const { animate = false, interactive = false, playKey, grow = 1, moveAt } = props;
+  const still = moveAt !== undefined || (!interactive && typeof grow === 'number' && (reduce || (!animate && playKey === undefined)));
   if (!still) return <LiveMascot {...props} />;
   return (
     <MascotStill
@@ -170,8 +197,8 @@ export const Mascot = memo(function Mascot(props: MascotProps) {
       pose={props.pose}
       variant={props.variant}
       size={props.size}
-      moveAt={props.moveAt}
-      grow={grow}
+      moveAt={moveAt}
+      grow={typeof grow === 'number' ? grow : 1}
       glow={props.glow}
       style={props.style}
     />
@@ -211,7 +238,7 @@ const MascotStill = memo(function MascotStill({
         <BodyDefs uid={uid} costume={costume} full={full} />
         {full && <Backdrop uid={uid} body={costume.body} glow={glow} />}
         <G transform={transform}>
-          <Still uid={uid} costume={costume} full={full} face={face} glance={0} left={left} right={right} frontArm={frozenAt === null && pose === 'think'} a={frozenAt} />
+          <Still uid={uid} costume={costume} full={full} face={face} glance={0} left={left} right={right} frontArm={frozenAt === null && rightArmInFront(pose)} a={frozenAt} />
           <Sprout uid={uid} stage={sproutStage(level)} grow={grow} />
         </G>
       </Svg>
@@ -230,7 +257,6 @@ function LiveMascot({
   interactive = false,
   playKey,
   idleMoves = true,
-  moveAt,
   grow = 1,
   glow,
   style,
@@ -243,25 +269,21 @@ function LiveMascot({
   const lively = live && !LITE_MOTION;
   const full = variant === 'full';
   const view = VIEW[variant];
-  const height = (size * view.h) / view.w;
+  const unit = size / view.w;
+  const height = view.h * unit;
   const costume = COSTUMES[look.outfit];
   const stage = sproutStage(level);
-  const frozenAt = full && moveAt !== undefined ? moveAt : null;
-  const growing = typeof grow !== 'number';
-  // A figure that can play its move is drawn in layers, so a move only redraws the parts that
-  // move (see "Drawing in layers" below). Still figures, like the costume picker's, stay one drawing.
-  const layered = full && frozenAt === null && (animate || playKey !== undefined || growing);
-  const sproutApart = layered || live || growing;
 
   const shift = useSharedValue<BodyShift>(NO_SHIFT);
-  const motion = useMove(layered && live, costume.move, playKey, layered && lively && idleMoves ? 7500 : null, shift);
-  const moving = frozenAt !== null || motion.moving;
-  const frame: MoveFrame = frozenAt !== null ? costume.move.frame(frozenAt) : {};
+  const motion = useMove(full && live, costume.move, playKey, full && lively && idleMoves ? 7500 : null, shift);
+  const moving = motion.moving;
+  const face: Face = moving ? (costume.move.face ?? mood) : mood;
+  const { beat, glance, beatFace } = useIdleBeats(live && !moving, mood, !LITE_MOTION);
+  const frontArm = full && rightArmInFront(pose);
+  const waving = lively && frontArm && pose === 'wave' && !moving;
+  const waveOut = useWave(waving);
 
   const [speech, setSpeech] = useState<string | null>(null);
-  const idle = useIdleFace(live && !moving, mood, !LITE_MOTION);
-  const face: Face | 'blink' = moving ? (costume.move.face ?? mood) : idle.face;
-  const waving = useWave(lively && full && pose === 'wave' && !moving);
 
   // Gentle squash-and-stretch bounce; a quicker bounce when cheering. Feet stay planted.
   const cheer = pose === 'cheer';
@@ -307,11 +329,16 @@ function LiveMascot({
     [grow],
   );
   // The move's shift, tilt and scale, pivoting at the feet, also as a view.
-  const unit = size / view.w;
   const shiftStyle = useAnimatedStyle(() => {
     const m = shift.get();
     return { transform: [{ translateX: m.dx * unit }, { translateY: m.dy * unit }, { rotate: `${m.rot}deg` }, { scale: m.s }] };
   }, [unit]);
+  // Blinks and winks swap the eyes for the beat's face; a glance slides both.
+  const eyesStyle = useAnimatedStyle(() => ({ opacity: 1 - beat.get(), transform: [{ translateX: glance.get() * 2.6 * unit }] }), [unit]);
+  const beatStyle = useAnimatedStyle(() => ({ opacity: beat.get(), transform: [{ translateX: glance.get() * 2.6 * unit }] }), [unit]);
+  // A wave swaps the raised hand between two drawings of it.
+  const armInStyle = useAnimatedStyle(() => ({ opacity: 1 - waveOut.get() }));
+  const armOutStyle = useAnimatedStyle(() => ({ opacity: waveOut.get() }));
   /** A point of the drawing as a transform origin. */
   const at = (x: number, y: number) => `${((x - view.x) / view.w) * 100}% ${((y - view.y) / view.h) * 100}%`;
 
@@ -324,73 +351,63 @@ function LiveMascot({
     timer.current = setTimeout(() => setSpeech(null), 1600);
   };
 
-  const [left, right] = armsFor(pose, costume, frame, waving);
-  const still = (
-    <Still
-      uid={uid}
-      costume={costume}
-      full={full}
-      face={face}
-      glance={idle.glance}
-      left={left}
-      right={right}
-      frontArm={!moving && pose === 'think'}
-      a={frozenAt}
-    />
-  );
+  const [left, right] = armsFor(pose, costume, NO_FRAME, false);
   const canvas = { width: size, height, viewBox: box(view) };
+  const faceBox = within(FACE_BOX, view);
+  const sproutBox = within(SPROUT_BOX, view);
+  const sparkles = !moving && (face === 'excited' || face === 'starry');
+  // While a move plays, its own layer draws the hat, the arms and the Z's.
+  const top = !moving && (!!costume.head || (frontArm && !waving) || sparkles || face === 'sleepy');
 
-  let figure: ReactNode;
-  if (layered) {
-    figure = (
-      <Animated.View style={[{ width: size, height }, bodyStyle]}>
-        {/* The glow and the shadow stay put while the figure moves. */}
+  const figure = (
+    <Animated.View style={[{ width: size, height }, bodyStyle]}>
+      {/* The glow and the shadow stay put while the figure moves. */}
+      {full && (
         <Svg {...canvas} style={StyleSheet.absoluteFill}>
           <Backdrop uid={uid} body={costume.body} glow={glow} />
         </Svg>
-        <Animated.View style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 138) }, shiftStyle]}>
-          {moving && costume.back && <MoveLayer part="back" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
-          <Svg {...canvas} style={StyleSheet.absoluteFill}>
-            <BodyDefs uid={uid} costume={costume} full />
-            {moving ? <MovingBody uid={uid} costume={costume} face={face} /> : still}
-          </Svg>
-          {moving && <MoveLayer part="over" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 15) }, sproutStyle]}>
-            <Svg {...canvas}>
-              <Sprout uid={uid} stage={stage} grow={1} />
-            </Svg>
-          </Animated.View>
-        </Animated.View>
-      </Animated.View>
-    );
-  } else {
-    // Whole-body motion for a frozen move, pivoting at the feet.
-    const s = frame.scale ?? 1;
-    const transform =
-      frozenAt === null ? undefined : `translate(${frame.dx ?? 0} ${frame.dy ?? 0}) rotate(${frame.rot ?? 0} 60 138) translate(60 138) scale(${s}) translate(-60 -138)`;
-    figure = (
-      <Animated.View style={[{ width: size, height }, bodyStyle]}>
-        <Svg {...canvas}>
+      )}
+      <Animated.View style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 138) }, shiftStyle]}>
+        {moving && costume.back && <MoveLayer part="back" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
+        <Svg {...canvas} style={StyleSheet.absoluteFill}>
           <BodyDefs uid={uid} costume={costume} full={full} />
-          {full && <Backdrop uid={uid} body={costume.body} glow={glow} />}
-          <G transform={transform}>
-            {still}
-            {!sproutApart && <Sprout uid={uid} stage={stage} grow={typeof grow === 'number' ? grow : 1} />}
-          </G>
+          <UnderFace uid={uid} costume={costume} full={full} moving={moving} left={left} right={right} frontArm={frontArm} />
         </Svg>
-        {/* A swaying sprout gets its own layer, so it can move without redrawing the rest. */}
-        {sproutApart && (
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 15) }, sproutStyle]}>
-            <Svg {...canvas}>
-              <G transform={transform}>
-                <Sprout uid={uid} stage={stage} grow={1} />
-              </G>
-            </Svg>
-          </Animated.View>
+        <Patch part={faceBox} view={view} unit={unit} style={eyesStyle}>
+          <Eyes uid={`${uid}e`} visor={costume.visor} face={face} />
+        </Patch>
+        {/* Kept while a tab is hidden too, so coming back to it redraws nothing. */}
+        {beatFace && (
+          <Patch part={faceBox} view={view} unit={unit} style={beatStyle}>
+            <Eyes uid={`${uid}b`} visor={costume.visor} face={beatFace} />
+          </Patch>
         )}
+        {costume.face && (
+          <Patch part={faceBox} view={view} unit={unit}>
+            <Defs>
+              <HelmetClip id={`${uid}mhelmetClip`} />
+            </Defs>
+            {costume.face(ctxFor(moving ? 0 : null, `${uid}m`, left, right))}
+          </Patch>
+        )}
+        {moving && <MoveLayer part="over" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
+        {top && (
+          <Svg {...canvas} style={StyleSheet.absoluteFill} pointerEvents="none">
+            <OverFace uid={uid} costume={costume} face={face} left={left} right={right} frontArm={frontArm && !waving} />
+          </Svg>
+        )}
+        {waving && (
+          <>
+            <RaisedArm style={armInStyle} canvas={canvas} uid={uid} costume={costume} left={left} right={right} />
+            <RaisedArm style={armOutStyle} canvas={canvas} uid={uid} costume={costume} left={left} right={[right[0], -135]} />
+          </>
+        )}
+        <Patch part={sproutBox} view={view} unit={unit} style={[{ transformOrigin: pivot(sproutBox, 60, 15) }, sproutStyle]}>
+          <Sprout uid={uid} stage={stage} grow={1} />
+        </Patch>
       </Animated.View>
-    );
-  }
+    </Animated.View>
+  );
 
   return (
     <View style={[{ width: size, height }, style]} accessibilityElementsHidden={!interactive} importantForAccessibility={interactive ? 'auto' : 'no-hide-descendants'}>
@@ -549,6 +566,15 @@ class MoveClock {
 const MOVE_FRAME_MS = LITE_MOTION ? 30 : 0;
 
 /**
+ * Android draws an <Svg> in software, into a fresh bitmap the size of the view in pixels, every
+ * time anything in it changes. So the layers redrawn on every frame of a move are drawn at no
+ * more than 2× pixel density (1.5× on low-end phones) and scaled up to size: on a typical
+ * 2.75× phone that's about half the pixels to allocate and fill per frame, and in motion the
+ * difference doesn't show. iOS and the web draw vectors on the GPU and keep full sharpness.
+ */
+const MOVE_DENSITY = Platform.OS === 'android' ? Math.min(1, (LITE_MOTION ? 1.5 : 2) / PixelRatio.get()) : 1;
+
+/**
  * Plays a costume's move: its progress runs 0 → 1 over the move's duration. Plays when `playKey`
  * changes (and on first show when given), every `idleEvery` ms, or when asked.
  *
@@ -617,91 +643,101 @@ function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idle
 }
 
 /**
- * The face to draw right now and where the eyes are looking: a quick blink every few seconds
- * and an occasional glance to the side (open eyes only, when `glances`), and a slower wink now
- * and then when happy. Each one redraws the whole figure, so low-end phones skip the glances.
+ * Idle beats: a quick blink every few seconds, a slower wink now and then when happy, and an
+ * occasional glance to the side (open eyes only, when `glances`). The beat's face is drawn ahead
+ * of time in a layer of its own: a beat shows it over the eyes for a moment, and a glance slides
+ * both, so neither redraws anything. Returns that face (null when the mood has no beat) and
+ * shared values: `beat` is 1 while it shows, `glance` is −1, 0 or 1.
  */
-function useIdleFace(on: boolean, mood: Face, glances: boolean): { face: Face | 'blink'; glance: number } {
-  const [beat, setBeat] = useState<'blink' | 'wink' | null>(null);
-  const [glance, setGlance] = useState(0);
+function useIdleBeats(on: boolean, mood: Face, glances: boolean) {
+  const beat = useSharedValue(0);
+  const glance = useSharedValue(0);
   const opensEyes = mood === 'calm' || mood === 'worried' || mood === 'focused';
   const winks = mood === 'happy';
+  const beatFace: Face | 'blink' | null = winks ? 'wink' : opensEyes ? 'blink' : null;
+  const beating = on && beatFace !== null;
   const glancing = on && opensEyes && glances;
   useEffect(() => {
-    if (!on || (!opensEyes && !winks)) return;
+    if (!beating) return;
     let reset: ReturnType<typeof setTimeout>;
     const timer = setInterval(
       () => {
-        setBeat(winks ? 'wink' : 'blink');
-        reset = setTimeout(() => setBeat(null), winks ? 650 : 140);
+        beat.set(1);
+        reset = setTimeout(() => beat.set(0), winks ? 650 : 140);
       },
       winks ? 5200 : 3800,
     );
     return () => {
       clearInterval(timer);
       clearTimeout(reset);
-      setBeat(null);
+      beat.set(0);
     };
-  }, [on, opensEyes, winks]);
+  }, [beating, winks, beat]);
   useEffect(() => {
     if (!glancing) return;
     let back: ReturnType<typeof setTimeout>;
     let side = 1;
     const timer = setInterval(() => {
       side = -side;
-      setGlance(side);
-      back = setTimeout(() => setGlance(0), 900);
+      glance.set(side);
+      back = setTimeout(() => glance.set(0), 900);
     }, 6100);
     return () => {
       clearInterval(timer);
       clearTimeout(back);
-      setGlance(0);
+      glance.set(0);
     };
-  }, [glancing]);
-  return { face: on && beat ? beat : mood, glance: glancing ? glance : 0 };
+  }, [glancing, glance]);
+  return { beat, glance, beatFace };
 }
 
-/** A burst of three quick waves every few seconds; true while the hand is swung out. */
-function useWave(on: boolean): boolean {
-  const [out, setOut] = useState(false);
+/** A burst of three quick waves every few seconds. The shared value is 1 while the hand is swung out. */
+function useWave(on: boolean): SharedValue<number> {
+  const out = useSharedValue(0);
   useEffect(() => {
     if (!on) return;
     let timer: ReturnType<typeof setTimeout>;
     let flips = 0;
     const flip = () => {
       flips += 1;
-      setOut((v) => !v);
+      out.set(flips % 2);
       timer = setTimeout(flips < 6 ? flip : rest, 170);
     };
     const rest = () => {
-      setOut(false);
+      out.set(0);
       flips = 0;
       timer = setTimeout(flip, 3600);
     };
     timer = setTimeout(flip, 250);
     return () => {
       clearTimeout(timer);
-      setOut(false);
+      out.set(0);
     };
-  }, [on]);
-  return on && out;
+  }, [on, out]);
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Drawing in layers
 //
-// react-native-svg redraws a whole <Svg> whenever anything inside it changes, so a figure that
-// plays its move is split up while it moves:
+// react-native-svg redraws a whole <Svg> whenever anything inside it changes (on Android, into a
+// fresh bitmap, in software), so a live figure is drawn in layers, and anything that changes
+// often either moves a layer as a view or redraws only a small one:
 //
-//   backdrop (glow, shadow)                    never redrawn during a move
-//   └ view moved by the body's shift           a transform on the UI thread, no redraw
-//     ├ back layer: cape, wings, tail…         redrawn each frame (only costumes with a back)
-//     ├ body: torso, neck, helmet, face        drawn once when the move starts
-//     ├ over layer: hat, arms, props, effects  redrawn each frame
-//     └ sprout                                 sways as a view
+//   backdrop (glow, shadow)                      never redrawn; stays put during a move
+//   └ view moved by the body's shift             a transform on the UI thread, no redraw
+//     ├ back layer: cape, wings, tail…           during a move only: redrawn each frame
+//     ├ body: back pieces, torso, arms behind    redrawn when the pose or costume changes;
+//     │   the helmet, neck, helmet               during a move just torso, neck and helmet
+//     ├ eyes (a patch over the visor)            a glance slides it; redrawn when the mood changes
+//     ├ blink or wink (same patch)               drawn once, shown for a moment by each beat
+//     ├ mask, glasses, beard (same patch)        the costume's face piece
+//     ├ over layer: hat, arms, props, effects    during a move only: redrawn each frame
+//     ├ hat, a raised hand, sparkles, Z's        at rest
+//     ├ the waving hand, in and out              two drawings, a wave swaps them
+//     └ sprout (a patch of its own)              sways and grows as a view
 //
-// At rest the whole figure is one drawing again (Still), since the arms then sit between the
-// torso and the helmet.
+// Costume previews and other figures that never move are one drawing (Still).
 
 /** Arm angles: the move's frame, else the pose, else what the costume rests in. */
 function armsFor(pose: Pose, costume: Costume, frame: MoveFrame, waving: boolean): [ArmAngles, ArmAngles] {
@@ -780,15 +816,109 @@ function Helm({ uid, costume, face, glance, ctx }: { uid: string; costume: Costu
   );
 }
 
-/** What holds still during a move: drawn once when it starts. */
-function MovingBody({ uid, costume, face }: { uid: string; costume: Costume; face: Face | 'blink' }) {
-  // Any progress will do: torso pieces only check whether a move is playing (a sheathed sword leaves the belt).
-  const ctx = ctxFor(0, uid, REST_L, REST_R);
+const NO_FRAME: MoveFrame = {};
+
+type LayerStyle = ComponentProps<typeof Animated.View>['style'];
+
+/** An <Svg> of just `part` of the drawing, placed where that part sits, so redrawing it fills a smaller bitmap. */
+function Patch({ part, view, unit, style, children }: { part: Box; view: Box; unit: number; style?: LayerStyle; children: ReactNode }) {
+  const width = part.w * unit;
+  const height = part.h * unit;
+  return (
+    <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: (part.x - view.x) * unit, top: (part.y - view.y) * unit, width, height }, style]}>
+      <Svg width={width} height={height} viewBox={box(part)}>
+        {children}
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/**
+ * Everything under the face: back pieces, torso, the arms that sit behind the helmet, neck and
+ * helmet. While a move plays, just the torso, neck and helmet: the rest moves in layers around it.
+ */
+function UnderFace({
+  uid,
+  costume,
+  full,
+  moving,
+  left,
+  right,
+  frontArm,
+}: {
+  uid: string;
+  costume: Costume;
+  full: boolean;
+  moving: boolean;
+  left: ArmAngles;
+  right: ArmAngles;
+  frontArm: boolean;
+}) {
+  const body = costume.body;
+  // During a move any progress will do: torso pieces only check whether one is playing (a sheathed sword leaves the belt).
+  const ctx = moving ? ctxFor(0, uid, REST_L, REST_R) : ctxFor(null, uid, left, right);
   return (
     <>
-      <Torso uid={uid} costume={costume} ctx={ctx} />
-      <Helm uid={uid} costume={costume} face={face} glance={0} ctx={ctx} />
+      {full && !moving && costume.back?.(ctx)}
+      {full && <Torso uid={uid} costume={costume} ctx={ctx} />}
+      {full && !moving && <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />}
+      {full && !moving && !frontArm && <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />}
+      {full && !moving && body.pauldrons && <Pauldrons uid={uid} />}
+      <Neck uid={uid} body={body} />
+      <Helmet uid={uid} visor={costume.visor} />
     </>
+  );
+}
+
+/** The eyes' glow and the face on the visor, with their own gradient (`uid` is this drawing's own). */
+function Eyes({ uid, visor, face }: { uid: string; visor: VisorColors; face: Face | 'blink' }) {
+  return (
+    <>
+      <Defs>
+        <EyeGradient id={`${uid}eye`} visor={visor} />
+      </Defs>
+      <EyeGlow uid={uid} face={face} />
+      <FaceParts face={face} />
+    </>
+  );
+}
+
+/** At rest, what goes over the face: the hat, a hand raised in front of the helmet (unless it's waving), sparkles and Z's. */
+function OverFace({ uid, costume, face, left, right, frontArm }: { uid: string; costume: Costume; face: Face; left: ArmAngles; right: ArmAngles; frontArm: boolean }) {
+  const ctx = ctxFor(null, uid, left, right);
+  return (
+    <>
+      {costume.head?.(ctx)}
+      {frontArm && <Arm shoulder={SHOULDER_R} angles={right} body={costume.body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />}
+      {(face === 'excited' || face === 'starry') && <Sparkles />}
+      {face === 'sleepy' && <Zzz />}
+    </>
+  );
+}
+
+/** The waving hand at one end of its swing; a wave shows one drawing and hides the other. */
+function RaisedArm({
+  style,
+  canvas,
+  uid,
+  costume,
+  left,
+  right,
+}: {
+  style: LayerStyle;
+  canvas: { width: number; height: number; viewBox: string };
+  uid: string;
+  costume: Costume;
+  left: ArmAngles;
+  right: ArmAngles;
+}) {
+  const ctx = ctxFor(null, uid, left, right);
+  return (
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, style]}>
+      <Svg {...canvas}>
+        <Arm shoulder={SHOULDER_R} angles={right} body={costume.body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
+      </Svg>
+    </Animated.View>
   );
 }
 
@@ -814,26 +944,36 @@ function MoveLayer({
   const [left, right] = armsFor(pose, costume, costume.move.frame(a), false);
   const ctx = ctxFor(a, uid, left, right);
   const body = costume.body;
+  // Drawn smaller and scaled up to size on Android (see MOVE_DENSITY).
+  const k = MOVE_DENSITY;
+  const width = canvas.width * k;
+  const height = canvas.height * k;
+  const fit: StyleProp<ViewStyle> =
+    k === 1
+      ? StyleSheet.absoluteFill
+      : { position: 'absolute', width, height, left: (canvas.width - width) / 2, top: (canvas.height - height) / 2, transform: [{ scale: 1 / k }] };
   return (
-    <Svg {...canvas} style={StyleSheet.absoluteFill} pointerEvents="none">
-      {part === 'back' ? (
-        costume.back?.(ctx)
-      ) : (
-        <>
-          {body.pauldrons && (
-            <Defs>
-              <MetalGradient uid={uid} cloth={body.cloth} />
-            </Defs>
-          )}
-          {costume.head?.(ctx)}
-          <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />
-          <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
-          {body.pauldrons && <Pauldrons uid={uid} />}
-          {face === 'sleepy' && <Zzz />}
-          {costume.move.effect?.(a, ctx)}
-        </>
-      )}
-    </Svg>
+    <View pointerEvents="none" style={fit}>
+      <Svg width={width} height={height} viewBox={canvas.viewBox}>
+        {part === 'back' ? (
+          costume.back?.(ctx)
+        ) : (
+          <>
+            {body.pauldrons && (
+              <Defs>
+                <MetalGradient uid={uid} cloth={body.cloth} />
+              </Defs>
+            )}
+            {costume.head?.(ctx)}
+            <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />
+            <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
+            {body.pauldrons && <Pauldrons uid={uid} />}
+            {face === 'sleepy' && <Zzz />}
+            {costume.move.effect?.(a, ctx)}
+          </>
+        )}
+      </Svg>
+    </View>
   );
 }
 
@@ -852,10 +992,7 @@ function BodyDefs({ uid, costume, full }: { uid: string; costume: Costume; full:
         <Stop offset="0" stopColor={visor.top} />
         <Stop offset="1" stopColor={visor.bottom} />
       </LinearGradient>
-      <RadialGradient id={`${uid}eye`} cx="50%" cy="50%" r="50%">
-        <Stop offset="0" stopColor={visor.glow} stopOpacity={0.55} />
-        <Stop offset="1" stopColor={visor.glow} stopOpacity={0} />
-      </RadialGradient>
+      <EyeGradient id={`${uid}eye`} visor={visor} />
       {full && !body.metal && (
         <LinearGradient id={`${uid}cloth`} x1="0" y1="0" x2="1" y2="0">
           <Stop offset="0" stopColor={body.cloth.light} />
@@ -882,10 +1019,26 @@ function BodyDefs({ uid, costume, full }: { uid: string; costume: Costume; full:
           <Path d={shapeOf(body)} />
         </ClipPath>
       )}
-      <ClipPath id={`${uid}helmetClip`}>
-        <Rect x={22} y={14} width={76} height={68} rx={33} />
-      </ClipPath>
+      <HelmetClip id={`${uid}helmetClip`} />
     </Defs>
+  );
+}
+
+function EyeGradient({ id, visor }: { id: string; visor: VisorColors }) {
+  return (
+    <RadialGradient id={id} cx="50%" cy="50%" r="50%">
+      <Stop offset="0" stopColor={visor.glow} stopOpacity={0.55} />
+      <Stop offset="1" stopColor={visor.glow} stopOpacity={0} />
+    </RadialGradient>
+  );
+}
+
+/** The helmet's outline, for costume pieces drawn only on the helmet (a mask, an eye patch's strap). */
+function HelmetClip({ id }: { id: string }) {
+  return (
+    <ClipPath id={id}>
+      <Rect x={22} y={14} width={76} height={68} rx={33} />
+    </ClipPath>
   );
 }
 
