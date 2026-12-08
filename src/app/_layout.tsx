@@ -82,6 +82,7 @@ export default function RootLayout() {
               <Stack.Screen name="import" options={{ presentation: 'modal' }} />
               <Stack.Screen name="mt5" options={{ presentation: 'modal' }} />
               <Stack.Screen name="report" options={{ presentation: 'modal' }} />
+              <Stack.Screen name="insights" options={{ presentation: 'modal' }} />
               <Stack.Screen name="progress" options={{ presentation: 'modal' }} />
               <Stack.Screen name="levels" options={{ presentation: 'modal' }} />
               <Stack.Screen name="buddy" options={{ presentation: 'modal' }} />

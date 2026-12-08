@@ -54,11 +54,14 @@
             {
               "name": "LotlingToday",
               "displayName": "Lotling: Today",
-              "description": "Today’s P&L, room left before your loss limit, and any cooldown.",
+              "description": "Today’s P&L, this week, room left before your loss limit, and any cooldown.",
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium"
+                  "systemMedium",
+                  "accessoryCircular",
+                  "accessoryRectangular",
+                  "accessoryInline"
                 ],
                 "initialLayout": "./src/widgets/today-widget.ios.tsx"
               },

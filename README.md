@@ -33,6 +33,13 @@ and the web.
     A trade tagged there stays in the list until you leave the day, so a wrong tap can be undone.
 - **Trades**: every trade grouped by day, with R and tags, filterable by symbol, tag or note, and by **month or
   year**, with the total for what's shown.
+- **Insights**: what your own trades say, as short sentences with the numbers behind them, over 30 days, 90 days or
+  all time. **Costing you**: the worst setup, the costliest mistake, trades after 2 losses in a row, losses without a
+  stop, the worst weekday, symbol or side, trades past the Nth of the day, losses bigger than wins. **Working for
+  you**: the best setup, weekday and symbol, winners that pay for losers. Each comes with something to try.
+  - Findings start at 10 trades; a setup, day, symbol or side needs 5 trades (a mistake 3), and anything worth less
+    than 2% of all the money traded is left out as noise.
+  - The Overview shows the top finding of the last 90 days in a card that opens the full screen.
 - **Report card**: a week or a month at a glance, from **Report** on the Overview or the Calendar. Net P&L against the
   period before, the main numbers, the best and worst trades, the best setup, the costliest mistake, and a
   **discipline grade**. Share it as text (on desktop browsers it's copied to the clipboard).
@@ -52,9 +59,13 @@ and the web.
     not while it's closed.
   - On the phone, a notification fires the moment the third loss in a row is saved, once per day.
 - **Home-screen widget** (iOS and Android, needs an installed build, not Expo Go): today's P&L, the trades count, the
-  room left before your loss limit, and any cooldown. On iPhone the cooldown counts down live and the widget resets
-  itself at midnight; on Android it shows when the break ends and refreshes when the app opens. With the Face ID lock
-  on, it shows no numbers.
+  room left before your loss limit, this week's days as green and red bars, and any cooldown. From 3 PM it says what's
+  left (trades to tag, then the review) and a tap opens the Calendar. On iPhone the cooldown counts down live and the
+  widget changes by itself at 3 PM and midnight; on Android it shows when the break ends and refreshes when the app
+  opens. With the Face ID lock on, it shows no numbers.
+  - iPhone medium size: today on the left; this week's total, its bars and the top insight on the right.
+  - iPhone Lock Screen: a line ("+$120.50 today"), a ring of the loss limit used with today's P&L in it, or a card
+    with today's P&L and what's left. Numbers are hidden while the phone is locked.
 - **Avatar, levels and challenges** (see [Levels and challenges](#levels-and-challenges) below):
   - A short, chubby mascot in a space helmet, at the top of the Overview and on the empty screens. Its sprout
     grows into a flower as you level up, and its face follows your day: calm with no trades yet, happy on a green day,
@@ -68,7 +79,7 @@ and the web.
     Diamond, and Legend (a slowly turning rainbow ring). The full figure stands in a glow of the same colour.
   - A **speech bubble** on the Overview: one short line from your own day, most urgent first (the loss limit, a
     losing run, the goal, a missing morning plan or evening review, today's trades still without a setup, how close
-    the next level is, this week's challenges).
+    the next level is, a warning on your worst weekday, the top insight, this week's challenges).
   - It has a name (Lotling unless you rename it).
   - Idle life: a squash-and-stretch bounce, a swaying sprout, blinks, glances and winks.
   - Three **weekly challenges**, new every Monday, and 13 **badges**, each with its own medal: a notebook for
@@ -468,7 +479,8 @@ Free plan: 15 Android builds and 60 workflow minutes a month. Updates don't use 
 **Home-screen widget**: it's native code (`expo-widgets`), so the first push after adding it builds a new APK rather
 than an update. For iPhone, build with `npx eas-cli@latest build -p ios`. The iOS bundle ID is
 `com.mikeminoza.pnltracker` and the widget shares data through the App Group `group.com.mikeminoza.pnltracker`; let EAS
-set up the credentials and capabilities when it asks.
+set up the credentials and capabilities when it asks. Changing the widget's sizes in `app.json` (as adding the Lock
+Screen ones did) also needs a new build.
 
 ### Website
 
@@ -499,6 +511,7 @@ src/
     import.tsx               CSV and MT5 report import (modal)
     mt5.tsx                  Connect MetaTrader 5: EA download, setup steps, code entry, connected terminals (modal)
     report.tsx               Weekly / monthly report card and sharing (modal)
+    insights.tsx             Insights: what's costing you and what's working, over 30 / 90 days or all time (modal)
     progress.tsx             Avatar, level and XP, costumes, weekly challenges, badges (modal)
     levels.tsx               Levels & ranks: every rank and level, what each brings, where you are (modal)
     buddy.tsx                Accountability buddies: your invite code, adding a buddy, their cards (modal)
@@ -510,6 +523,7 @@ src/
     badge-icons.tsx          a medal per badge, in its own colour and symbol
     intro.tsx, level-up.tsx  opening animation and the level / badge celebration
     game-cards.tsx           level header and this week's challenges for the Overview
+    insight-card.tsx         one insight row, and the Overview's top-insight card
     offline.tsx              the no-internet popup and its short 'Back online'
     cooldown-card.tsx        the Overview card while a cooldown runs, and its countdown
     tag-review.tsx           the Calendar's "Tag your trades" card for the end-of-day review
@@ -523,6 +537,7 @@ src/
     quips.ts                 what the avatar says in its speech bubble
     cooldown.ts              cooldowns after a losing run or the loss limit, and tagging trades taken in one
     simulate.ts              the report's "If you'd followed your rules" replay
+    insights.ts              findings from your trades: setups, mistakes, days, symbols, habits; the 90-day cache
     buddy.ts                 accountability buddies: the card, invite codes, keeping your card current
     csv.ts                   CSV parsing, column matching, row → trade conversion
     mt5-report.ts            MT5 history reports (HTML, incl. UTF-16, and Excel) → trades
@@ -538,7 +553,7 @@ src/
     today-widget.ios.tsx     the iOS home-screen widget (SwiftUI through @expo/ui)
     today-widget.android.tsx the Android home-screen widget (Jetpack Compose through @expo/ui)
     today-props.ts           what the widget shows, worked out in the app, and its timeline
-    publisher.ts             sends it to the widget whenever trades, limits or the lock change
+    publisher.ts             sends it to the widget whenever trades, the journal, limits or the lock change
 supabase/migrations/         database schema and security rules, run in order
 scripts/build-ea.mjs         npm run ea:build: compiles the MT5 EA into public/
 public/                      files served from the website's root (LotlingSync.ex5)

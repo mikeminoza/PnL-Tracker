@@ -1,8 +1,10 @@
-import { HStack, ProgressView, Spacer, Text, VStack } from '@expo/ui/swift-ui';
+import { AccessoryWidgetBackground, Gauge, HStack, ProgressView, RoundedRectangle, Spacer, Text, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   containerBackground,
   font,
   foregroundStyle,
+  frame,
+  gaugeStyle,
   lineLimit,
   minimumScaleFactor,
   monospacedDigit,
@@ -16,21 +18,72 @@ import { PLACEHOLDER } from './today-placeholder';
 import type { TodayWidgetProps } from './today-props';
 
 /**
- * The iOS home-screen widget: today's P&L, how much room is left before the loss limit, and a
- * live countdown while a cooldown runs. Runs inside the widget, not the app, so everything it
- * uses is defined in this function (see expo-widgets).
+ * The iOS widget. Home Screen: today's P&L, room left before the loss limit and a live countdown
+ * while a cooldown runs; the medium size adds this week as bars and the top insight (or, from
+ * 3 PM, what's left to tag or review). Lock Screen: the same day in a line, a ring of the loss
+ * limit used, or a short card. Runs inside the widget, not the app, so everything it uses is
+ * defined in this function (see expo-widgets).
  */
 function TodayWidget(props: TodayWidgetProps, environment: WidgetEnvironment) {
   'widget';
   const surface = '#151517';
+  const raised = '#2C2C30';
   const ink = '#F4F4F5';
   const muted = '#8D8D94';
   const gain = '#2FD27F';
   const loss = '#F2566B';
   const warn = '#F5B54A';
-  const medium = environment.widgetFamily === 'systemMedium';
-  const root = [containerBackground(surface, 'widget'), widgetURL('pnltracker://')];
-  const small = (color: string) => [font({ size: 12, weight: 'medium' }), foregroundStyle(color), lineLimit(1), minimumScaleFactor(0.8)];
+  const family = environment.widgetFamily ?? 'systemSmall';
+  const toneColor = (tone: string) => (tone === 'gain' ? gain : tone === 'loss' ? loss : tone === 'flat' ? ink : muted);
+  // A tap opens the Calendar when there's something to tag or review there, else the Overview.
+  const link = widgetURL(props.nudge ? 'pnltracker://calendar' : 'pnltracker://');
+  const small = (color: string, strong = false) => [font({ size: 12, weight: strong ? 'semibold' : 'medium' }), foregroundStyle(color), lineLimit(1), minimumScaleFactor(0.8)];
+
+  // Lock Screen. The system tints these, so they lean on weight and shape rather than colour.
+  const lockScreen = [containerBackground('clear', 'widget'), link];
+  if (family === 'accessoryInline') {
+    return <Text modifiers={lockScreen}>{props.hidden ? props.name : props.trades === 'No trades yet' ? 'No trades yet today' : `${props.net} today`}</Text>;
+  }
+  if (family === 'accessoryCircular') {
+    if (props.used >= 0 && !props.hidden) {
+      return (
+        <Gauge
+          value={props.used}
+          modifiers={[gaugeStyle('circularCapacity'), ...lockScreen]}
+          currentValueLabel={<Text modifiers={[font({ size: 14, weight: 'bold', design: 'rounded' }), minimumScaleFactor(0.5), privacySensitive()]}>{props.netShort}</Text>}>
+          <Text>Limit</Text>
+        </Gauge>
+      );
+    }
+    return (
+      <ZStack modifiers={lockScreen}>
+        <AccessoryWidgetBackground />
+        <VStack spacing={0}>
+          <Text modifiers={[font({ size: 15, weight: 'bold', design: 'rounded' }), lineLimit(1), minimumScaleFactor(0.5), privacySensitive()]}>
+            {props.hidden ? props.name : props.netShort}
+          </Text>
+          {!props.hidden && <Text modifiers={[font({ size: 10 })]}>today</Text>}
+        </VStack>
+      </ZStack>
+    );
+  }
+  if (family === 'accessoryRectangular') {
+    return (
+      <VStack alignment="leading" spacing={1} modifiers={lockScreen}>
+        <Text modifiers={[font({ size: 13, weight: 'semibold' }), lineLimit(1)]}>{props.hidden ? props.name : `Today · ${props.trades}`}</Text>
+        <Text modifiers={[font({ size: 22, weight: 'bold', design: 'rounded' }), monospacedDigit(), lineLimit(1), minimumScaleFactor(0.6), privacySensitive()]}>
+          {props.hidden ? 'Locked' : props.net}
+        </Text>
+        <Text modifiers={[font({ size: 12 }), lineLimit(1)]}>
+          {props.hidden ? 'Open the app to see today' : props.cooldownLine || props.nudge || props.room || props.mood}
+        </Text>
+      </VStack>
+    );
+  }
+
+  // Home Screen.
+  const medium = family === 'systemMedium';
+  const root = [containerBackground(surface, 'widget'), link];
 
   if (props.hidden) {
     return (
@@ -64,7 +117,7 @@ function TodayWidget(props: TodayWidgetProps, environment: WidgetEnvironment) {
       return (
         <VStack alignment="leading" spacing={2}>
           <Text modifiers={small(loss)}>{props.cooldownLine}</Text>
-          <Text modifiers={small(muted)}>{medium ? `${props.mood}. Back fresh tomorrow.` : 'Back fresh tomorrow'}</Text>
+          <Text modifiers={small(muted)}>Back fresh tomorrow</Text>
         </VStack>
       );
     }
@@ -79,24 +132,62 @@ function TodayWidget(props: TodayWidgetProps, environment: WidgetEnvironment) {
     return <Text modifiers={small(muted)}>{props.room || props.mood}</Text>;
   };
 
-  return (
-    <VStack alignment="leading" spacing={2} modifiers={root}>
-      <Text modifiers={small(muted)}>{medium ? `${props.mood} · ${props.day}` : props.day}</Text>
+  const Today = () => (
+    <VStack alignment="leading" spacing={2}>
+      <Text modifiers={small(muted)}>{props.day}</Text>
       <Text
         modifiers={[
-          font({ size: medium ? 34 : 28, weight: 'bold', design: 'rounded' }),
+          font({ size: medium ? 32 : 28, weight: 'bold', design: 'rounded' }),
           monospacedDigit(),
-          foregroundStyle(props.tone === 'gain' ? gain : props.tone === 'loss' ? loss : ink),
+          foregroundStyle(toneColor(props.tone)),
           lineLimit(1),
           minimumScaleFactor(0.5),
           privacySensitive(),
         ]}>
         {props.net}
       </Text>
-      <Text modifiers={small(muted)}>{props.trades}</Text>
+      {/* The small size has no room for the nudge anywhere else, so it takes the trade count's line. */}
+      {!medium && props.nudge ? <Text modifiers={small(ink, true)}>{props.nudge}</Text> : <Text modifiers={small(muted)}>{props.trades}</Text>}
       <Spacer />
       <Footer />
     </VStack>
+  );
+
+  if (!medium) {
+    return (
+      <VStack alignment="leading" modifiers={root}>
+        <Today />
+      </VStack>
+    );
+  }
+
+  return (
+    <HStack alignment="top" spacing={14} modifiers={root}>
+      <Today />
+      <Spacer />
+      <VStack alignment="leading" spacing={6} modifiers={[frame({ width: 140 })]}>
+        <HStack>
+          <Text modifiers={small(muted)}>This week</Text>
+          <Spacer />
+          <Text modifiers={[...small(toneColor(props.weekTone), true), monospacedDigit(), privacySensitive()]}>{props.weekNet}</Text>
+        </HStack>
+        <HStack alignment="bottom" spacing={10}>
+          {props.week.map((c, i) => (
+            <VStack key={i} spacing={3}>
+              <RoundedRectangle
+                cornerRadius={3}
+                modifiers={[frame({ width: 16, height: 3 + c.h * 30 }), foregroundStyle(c.tone === 'none' ? raised : toneColor(c.tone))]}
+              />
+              <Text modifiers={[font({ size: 10, weight: c.today ? 'bold' : 'regular' }), foregroundStyle(c.today ? ink : muted)]}>{c.d}</Text>
+            </VStack>
+          ))}
+        </HStack>
+        <Spacer />
+        <Text modifiers={[font({ size: 11, weight: props.nudge ? 'semibold' : 'regular' }), foregroundStyle(props.nudge ? ink : muted), lineLimit(2), minimumScaleFactor(0.85)]}>
+          {props.nudge || props.insight || props.mood}
+        </Text>
+      </VStack>
+    </HStack>
   );
 }
 

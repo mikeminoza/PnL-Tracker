@@ -8,7 +8,7 @@ import { useTrades } from '@/lib/store';
 import { todayTimeline, type TodayEntry, type TodayWidgetProps } from './today-props';
 
 /**
- * Keeps the home-screen widget in step with the app: whenever trades, limits, the mascot's name or
+ * Keeps the home-screen widget in step with the app: whenever trades, the journal, limits, the mascot's name or
  * the app lock change, and when the app comes back to the front (a new day may have started).
  * iOS gets a timeline that also flips when a cooldown ends and at midnight; Android gets the
  * current picture. Builds without the widget extension (Expo Go, older builds) skip all of this.
@@ -30,12 +30,12 @@ const fingerprint = (entries: TodayEntry[]) => JSON.stringify(entries.map((e, i)
 async function publish() {
   const target = await loadWidget();
   if (!target) return;
-  const { trades, settings, ownerId, hydrated } = useTrades.getState();
+  const { trades, journal, settings, ownerId, hydrated } = useTrades.getState();
   if (!hydrated) return;
   const name = useAvatar.getState().look.name;
   const hidden = useLock.getState().enabled;
   // Signed out: nothing of the last account stays on the home screen.
-  const entries = todayTimeline(ownerId ? trades : [], settings, name, hidden, Date.now());
+  const entries = todayTimeline(ownerId ? trades : [], ownerId ? journal : {}, settings, name, hidden, Date.now());
   const print = fingerprint(entries);
   if (print === last) return;
   try {
@@ -56,7 +56,7 @@ export function startWidgetPublisher(): () => void {
   };
   const stops = [
     useTrades.subscribe((s, prev) => {
-      if (s.trades !== prev.trades || s.settings !== prev.settings || s.ownerId !== prev.ownerId || s.hydrated !== prev.hydrated) schedule();
+      if (s.trades !== prev.trades || s.journal !== prev.journal || s.settings !== prev.settings || s.ownerId !== prev.ownerId || s.hydrated !== prev.hydrated) schedule();
     }),
     useAvatar.subscribe((s, prev) => {
       if (s.look.name !== prev.look.name) schedule();

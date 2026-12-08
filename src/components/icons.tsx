@@ -142,6 +142,20 @@ export function ImportIcon({ color, size = 24, strokeWidth = 2 }: IconProps) {
   );
 }
 
+export function BulbIcon({ color, size = 24, strokeWidth = 2 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M9 14.5c-.3-1-1-1.8-1.6-2.5A5.5 5.5 0 1116.6 12c-.6.7-1.3 1.5-1.6 2.5M9 18h6M10 21.5h4"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 export function JournalIcon({ color, size = 24, strokeWidth = 2 }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">

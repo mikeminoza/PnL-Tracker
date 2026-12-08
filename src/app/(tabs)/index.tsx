@@ -8,6 +8,7 @@ import { CooldownCard } from '@/components/cooldown-card';
 import { NoTrades } from '@/components/empty-state';
 import { EquityChart } from '@/components/equity-chart';
 import { LevelHeader, WeekChallengesCard } from '@/components/game-cards';
+import { InsightCard } from '@/components/insight-card';
 import { ImportIcon, JournalIcon, PlusIcon, ReportIcon } from '@/components/icons';
 import { PeriodSheet, PeriodStepper, type PeriodPick } from '@/components/period-picker';
 import { useTradeRefresh } from '@/components/refresh';
@@ -181,6 +182,7 @@ export default function OverviewScreen() {
 
         <TodayCard />
         <WeekChallengesCard />
+        <InsightCard />
 
         <View style={styles.tiles}>
           {tiles.map((t) => (

@@ -6,6 +6,7 @@ import { persist } from 'zustand/middleware';
 import { activeCooldown, type Cooldown } from './cooldown';
 import { fromKey, todayKey, type DateKey } from './dates';
 import { DEFAULT_LOOK, computeGame, moodFor, sameLook, toLook, type BadgeId, type GameState, type LockedWeek, type Look, type Mood } from './game';
+import { recentInsights, topInsight, weekdayWarning } from './insights';
 import { TILT_LOSSES, dayNet, lossStreakOn, type Trade } from './pnl';
 import { quipFor } from './quips';
 import { deviceStorage, useTrades, type JournalEntry, type Settings } from './store';
@@ -137,6 +138,7 @@ export function useQuip(): string {
   const now = new Date();
   const cooldown = useCooldown();
   const { count, net, lossRun, untagged, hasTrades } = todayFacts(trades, journal, settings, today);
+  const insights = recentInsights(trades, today);
   return quipFor({
     game,
     mood,
@@ -148,6 +150,8 @@ export function useQuip(): string {
     hasPlan: !!journal[today]?.plan,
     hasReview: !!journal[today]?.review,
     untaggedToday: untagged,
+    weekdayWarning: weekdayWarning(insights, today),
+    insight: topInsight(insights)?.title ?? null,
     hour: now.getHours(),
     weekday: now.getDay(),
     hasTrades,
