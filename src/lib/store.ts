@@ -4,6 +4,7 @@ import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 
+import { joinList, sameItems, splitList, type Runs } from './chunks';
 import { COOLDOWN_MS, tagCooldownTrades } from './cooldown';
 import { todayKey, type DateKey } from './dates';
 import { friendlyError } from './errors';
@@ -73,11 +74,14 @@ interface TradeState extends Data {
   /** Why syncing is paused, as a sentence. */
   syncMessage: string | null;
   lastSyncedAt: number | null;
+  /** Where the last download left off, so the next can fetch only what changed. Null: fetch everything. */
+  syncMark: SyncMark | null;
   /** Which daily alerts already fired today, so each fires once. */
   alerts: Record<DateKey, { goal?: boolean; limit?: boolean; tilt?: boolean }>;
   hydrated: boolean;
 
-  syncFor: (userId: string) => Promise<void>;
+  /** Uploads waiting changes, then downloads what changed on the server; `full` downloads everything. */
+  syncFor: (userId: string, options?: { full?: boolean }) => Promise<void>;
   flush: () => Promise<void>;
   addTrade: (input: TradeInput) => Trade;
   addTrades: (inputs: TradeInput[]) => Trade[];
@@ -147,6 +151,7 @@ interface TradeRow {
   external_id: string | null;
   reported_pnl: number | string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 const TRADE_COLUMNS =
@@ -260,48 +265,141 @@ async function runOp(op: Op, userId: string): Promise<{ error: DbError | null; s
   }
 }
 
-async function downloadAll(): Promise<Data> {
-  // Row level security limits every query to the signed-in user's rows.
-  // Pages pick up after the last row read (by id, or by day), not at a row count: a row added or
-  // removed while they're read, such as an upload from this device, then can't shift another row
-  // into two pages or out of both.
-  const trades: Trade[] = [];
-  for (let after: string | null = null; ; ) {
-    let query = supabase.from('trades').select(TRADE_COLUMNS).order('id').limit(PAGE);
-    if (after !== null) query = query.gt('id', after);
-    const res = await query;
-    if (res.error) throw new RequestError(res.error, res.status);
-    const rows = res.data as TradeRow[];
-    trades.push(...rows.map(fromRow));
-    if (rows.length < PAGE) break;
-    after = rows[rows.length - 1].id;
-  }
-  // Newest first, as screens expect: by the day it closed, then by when it was logged.
-  trades.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.createdAt - a.createdAt));
+/**
+ * Where the last download left off: the newest `updated_at` it saw in each table (ms, the
+ * server's clock), and when everything was last downloaded.
+ */
+export interface SyncMark {
+  trades: number;
+  journal: number;
+  fullAt: number;
+}
 
-  const journal: Record<DateKey, JournalEntry> = {};
-  for (let after: DateKey | null = null; ; ) {
-    let query = supabase.from('journal_entries').select('day, plan, review').order('day').limit(PAGE);
-    if (after !== null) query = query.gt('day', after);
-    const res = await query;
-    if (res.error) throw new RequestError(res.error, res.status);
-    const rows = res.data as JournalEntry[];
-    for (const r of rows) journal[r.day] = r;
-    if (rows.length < PAGE) break;
-    after = rows[rows.length - 1].day;
-  }
+interface Download {
+  data: Data;
+  mark: SyncMark;
+}
 
+/**
+ * Rows changed this long before the newest one already seen are read again, in case a save that
+ * started earlier (and so carries an earlier time) landed after that row was read.
+ */
+const MARK_OVERLAP_MS = 10 * 60_000;
+/** Everything is downloaded again at least this often, and whenever the quick check can't be sure. */
+const FULL_EVERY_MS = 24 * 60 * 60_000;
+
+/** Newest first, as screens expect: by the day it closed, then by when it was logged. */
+const newestFirst = (a: Trade, b: Trade) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.createdAt - a.createdAt);
+
+type JournalRow = JournalEntry & { updated_at?: string };
+const fromJournalRow = (r: JournalRow): JournalEntry => ({ day: r.day, plan: r.plan, review: r.review });
+
+/** The newest `updated_at` among `rows`, or `from` if none is newer. */
+function newestChange(rows: { updated_at?: string }[], from: number): number {
+  let newest = from;
+  for (const r of rows) {
+    // Postgres gives microseconds; not every JS engine parses more than milliseconds.
+    const at = r.updated_at ? Date.parse(r.updated_at.replace(/(\.\d{3})\d+/, '$1')) : NaN;
+    if (at > newest) newest = at;
+  }
+  return newest;
+}
+
+async function downloadSettings(): Promise<Settings> {
   const res = await supabase.from('user_settings').select('daily_goal, daily_loss_limit').maybeSingle();
   if (res.error) throw new RequestError(res.error, res.status);
   const row = res.data as { daily_goal: number | string | null; daily_loss_limit: number | string | null } | null;
-  const settings: Settings = row
+  return row
     ? {
         dailyGoal: row.daily_goal === null ? null : Number(row.daily_goal),
         dailyLossLimit: row.daily_loss_limit === null ? null : Number(row.daily_loss_limit),
       }
     : NO_SETTINGS;
+}
 
-  return { trades, journal, settings };
+async function downloadAll(): Promise<Download> {
+  const fullAt = Date.now();
+  // Row level security limits every query to the signed-in user's rows.
+  // Pages pick up after the last row read (by id, or by day), not at a row count: a row added or
+  // removed while they're read, such as an upload from this device, then can't shift another row
+  // into two pages or out of both.
+  const trades: Trade[] = [];
+  let tradesMark = 0;
+  for (let after: string | null = null; ; ) {
+    let query = supabase.from('trades').select(`${TRADE_COLUMNS}, updated_at`).order('id').limit(PAGE);
+    if (after !== null) query = query.gt('id', after);
+    const res = await query;
+    if (res.error) throw new RequestError(res.error, res.status);
+    const rows = res.data as TradeRow[];
+    trades.push(...rows.map(fromRow));
+    tradesMark = newestChange(rows, tradesMark);
+    if (rows.length < PAGE) break;
+    after = rows[rows.length - 1].id;
+  }
+  trades.sort(newestFirst);
+
+  const journal: Record<DateKey, JournalEntry> = {};
+  let journalMark = 0;
+  for (let after: DateKey | null = null; ; ) {
+    let query = supabase.from('journal_entries').select('day, plan, review, updated_at').order('day').limit(PAGE);
+    if (after !== null) query = query.gt('day', after);
+    const res = await query;
+    if (res.error) throw new RequestError(res.error, res.status);
+    const rows = res.data as JournalRow[];
+    for (const r of rows) journal[r.day] = fromJournalRow(r);
+    journalMark = newestChange(rows, journalMark);
+    if (rows.length < PAGE) break;
+    after = rows[rows.length - 1].day;
+  }
+
+  const settings = await downloadSettings();
+  return { data: { trades, journal, settings }, mark: { trades: tradesMark, journal: journalMark, fullAt } };
+}
+
+/**
+ * The quick way: only the rows changed since `mark`, laid over `base` (what this device had after
+ * its last download, with every change since uploaded). Row counts confirm nothing was deleted
+ * elsewhere; null when they don't match or too much changed, and everything should be downloaded.
+ */
+async function downloadChanges(base: Data, mark: SyncMark): Promise<Download | null> {
+  const since = (at: number) => new Date(Math.max(0, at - MARK_OVERLAP_MS)).toISOString();
+  const [changedTrades, tradeCount, changedDays, dayCount, settings] = await Promise.all([
+    supabase.from('trades').select(`${TRADE_COLUMNS}, updated_at`).gt('updated_at', since(mark.trades)).order('updated_at').limit(PAGE),
+    supabase.from('trades').select('id', { count: 'exact', head: true }),
+    supabase.from('journal_entries').select('day, plan, review, updated_at').gt('updated_at', since(mark.journal)).order('updated_at').limit(PAGE),
+    supabase.from('journal_entries').select('day', { count: 'exact', head: true }),
+    downloadSettings(),
+  ]);
+  for (const res of [changedTrades, tradeCount, changedDays, dayCount]) if (res.error) throw new RequestError(res.error, res.status);
+  const tradeRows = changedTrades.data as TradeRow[];
+  const dayRows = changedDays.data as JournalRow[];
+  if (tradeRows.length >= PAGE || dayRows.length >= PAGE) return null;
+
+  let trades = base.trades;
+  if (tradeRows.length > 0) {
+    const changed = new Map(tradeRows.map((r) => [r.id, fromRow(r)]));
+    trades = base.trades.map((t) => {
+      const next = changed.get(t.id);
+      if (next) changed.delete(t.id);
+      return next ?? t;
+    });
+    trades.push(...changed.values());
+    trades.sort(newestFirst);
+  }
+
+  let journal = base.journal;
+  if (dayRows.length > 0) {
+    journal = { ...base.journal };
+    for (const r of dayRows) journal[r.day] = fromJournalRow(r);
+    // In day order, as a full download gives them.
+    journal = Object.fromEntries(Object.entries(journal).sort(([a], [b]) => (a < b ? -1 : 1)));
+  }
+
+  if (trades.length !== tradeCount.count || Object.keys(journal).length !== dayCount.count) return null;
+  return {
+    data: { trades, journal, settings },
+    mark: { trades: newestChange(tradeRows, mark.trades), journal: newestChange(dayRows, mark.journal), fullAt: mark.fullAt },
+  };
 }
 
 type Fields = Record<string, unknown>;
@@ -421,10 +519,12 @@ const sameSave = (a: StorageValue<unknown>, b: StorageValue<unknown>) =>
  * - changes less than SAVE_DELAY_MS apart are written once, with the latest state;
  * - anything waiting is written at once when the app goes to the background or inactive;
  * - each field's JSON is kept until that field changes, so saving the outbox or the last sync
- *   time doesn't serialise every trade again.
- * What reaches the device is exactly what JSON.stringify of the whole value gives.
+ *   time doesn't serialise every trade again;
+ * - with `split`, one long list field is saved as pieces under keys of their own (see chunks.ts),
+ *   and a change rewrites only the pieces it touched.
+ * Reading it back gives exactly what JSON.stringify of the whole value would.
  */
-export function deviceStorage<S>(): PersistStorage<S> {
+export function deviceStorage<S>(split?: SplitField): PersistStorage<S> {
   /** What the device holds (or is being given). */
   let saved: StorageValue<S> | null = null;
   /** The newest value, not written yet. */
@@ -433,9 +533,12 @@ export function deviceStorage<S>(): PersistStorage<S> {
   /** Counts writes and removals, so a read that began before one isn't taken as what's saved. */
   let changes = 0;
   const fieldJson = new Map<string, { value: unknown; json: string | undefined }>();
+  /** Each piece of the split list as the device holds it (or is being given it). */
+  const pieceItems = new Map<string, unknown[]>();
 
-  const stateJson = (state: Fields) =>
+  const stateJson = (state: Fields, leaveOut?: string) =>
     objectJson(state, (key, value) => {
+      if (key === leaveOut) return undefined;
       if (value === null || typeof value !== 'object') return toJson(value);
       const known = fieldJson.get(key);
       if (known && known.value === value) return known.json;
@@ -458,13 +561,40 @@ export function deviceStorage<S>(): PersistStorage<S> {
     saved = value;
     changes++;
     const failed = (e: unknown) => {
-      // Make the next change write again rather than trust this one.
+      // Make the next change write again rather than trust this one, every piece included.
       if (saved === value) saved = null;
+      pieceItems.clear();
       console.warn(`Couldn't save ${name} on this device`, e);
     };
     try {
-      const json = objectJson(value as unknown as Fields, (key, v) => (key === 'state' && isPlainObject(v) ? stateJson(v) : toJson(v)));
-      AsyncStorage.setItem(name, json).catch(failed);
+      const state: unknown = value.state;
+      const list = split && isPlainObject(state) ? state[split.field] : undefined;
+      if (!split || !Array.isArray(list)) {
+        const json = objectJson(value as unknown as Fields, (key, v) => (key === 'state' && isPlainObject(v) ? stateJson(v) : toJson(v)));
+        AsyncStorage.setItem(name, json).catch(failed);
+        return;
+      }
+
+      const { runs, pieces } = splitList(list as unknown[], split.pieceOf);
+      const writes: [string, string][] = [];
+      for (const [piece, items] of pieces) {
+        const known = pieceItems.get(piece);
+        if (known && sameItems(known, items)) continue;
+        writes.push([pieceKey(name, piece, split), JSON.stringify(items)]);
+        pieceItems.set(piece, items);
+      }
+      const gone = [...pieceItems.keys()].filter((piece) => !pieces.has(piece));
+      for (const piece of gone) pieceItems.delete(piece);
+
+      const stored: StoredPieces = { field: split.field, runs };
+      const json = objectJson({ ...value, pieces: stored } as unknown as Fields, (key, v) =>
+        key === 'state' && isPlainObject(v) ? stateJson(v, split.field) : toJson(v),
+      );
+      // Changed pieces and the value that lists them in one call (one transaction on Android),
+      // then the pieces nothing lists any more. Both are queued now, so they stay in order with
+      // the writes after them.
+      AsyncStorage.multiSet([...writes, [name, json]]).catch(failed);
+      if (gone.length > 0) AsyncStorage.multiRemove(gone.map((piece) => pieceKey(name, piece, split))).catch(failed);
     } catch (e) {
       failed(e);
     }
@@ -474,7 +604,23 @@ export function deviceStorage<S>(): PersistStorage<S> {
     getItem: async (name) => {
       const at = changes;
       const json = await AsyncStorage.getItem(name);
-      const value = json === null ? null : (JSON.parse(json) as StorageValue<S>);
+      const value = json === null ? null : (JSON.parse(json) as StorageValue<S> & { pieces?: StoredPieces });
+      const stored = value?.pieces;
+      if (value && stored) {
+        delete value.pieces;
+        const names = [...new Set(stored.runs.map(([piece]) => piece))];
+        const found = await AsyncStorage.multiGet(names.map((piece) => pieceKey(name, piece, stored)));
+        const pieces = new Map<string, unknown[]>();
+        found.forEach(([, itemsJson], i) => {
+          if (itemsJson !== null) pieces.set(names[i], JSON.parse(itemsJson) as unknown[]);
+        });
+        const state: unknown = value.state;
+        if (isPlainObject(state)) state[stored.field] = joinList(stored.runs, pieces);
+        if (at === changes) {
+          pieceItems.clear();
+          for (const [piece, items] of pieces) pieceItems.set(piece, items);
+        }
+      }
       // The device holds exactly this, unless something was written since the read began.
       if (at === changes) saved = value;
       return value;
@@ -494,10 +640,26 @@ export function deviceStorage<S>(): PersistStorage<S> {
       next = null;
       saved = null;
       changes++;
-      return AsyncStorage.removeItem(name);
+      const keys = split ? [...pieceItems.keys()].map((piece) => pieceKey(name, piece, split)) : [];
+      pieceItems.clear();
+      return AsyncStorage.multiRemove([name, ...keys]);
     },
   };
 }
+
+/** A list field that deviceStorage saves in pieces, and which piece each item goes in. */
+export interface SplitField {
+  field: string;
+  pieceOf: (item: unknown) => string;
+}
+
+/** Saved next to the rest of the value: which field was split, and the runs to join it back. */
+interface StoredPieces {
+  field: string;
+  runs: Runs;
+}
+
+const pieceKey = (name: string, piece: string, split: { field: string }) => `${name}:${split.field}:${piece}`;
 
 // ---------------------------------------------------------------------------------------------
 // The store
@@ -506,6 +668,7 @@ const EMPTY_DATA: Data = { trades: [], journal: {}, settings: NO_SETTINGS };
 
 interface SyncRun {
   userId: string;
+  full: boolean;
   promise: Promise<void>;
 }
 
@@ -541,13 +704,14 @@ export const useTrades = create<TradeState>()(
             set({ syncState: res.status === 0 ? 'offline' : 'error', syncMessage: friendlyError(error) });
             return;
           }
-          // A refused change isn't kept: the next download puts the server's copy back.
+          // A refused change isn't kept: the next download, a full one, puts the server's copy back.
           if (!error) for (const landed of landedDuring) landed.push(op);
           set((s) => ({
             outbox: s.outbox.filter((o) => o.id !== op.id),
             rejected: error
               ? [...s.rejected, { kind: op.kind, message: friendlyError(error), at: Date.now() }].slice(-10)
               : s.rejected,
+            syncMark: error ? null : s.syncMark,
           }));
         }
         set({ syncState: 'idle', syncMessage: null, lastSyncedAt: Date.now() });
@@ -608,9 +772,9 @@ export const useTrades = create<TradeState>()(
 
       const newTrade = (input: TradeInput, createdAt = Date.now()): Trade => ({ ...input, id: Crypto.randomUUID(), createdAt });
 
-      async function sync(userId: string) {
+      async function sync(userId: string, full: boolean) {
         if (get().ownerId !== userId) {
-          set({ ...EMPTY_DATA, ownerId: userId, outbox: [], rejected: [], alerts: {}, lastSyncedAt: null });
+          set({ ...EMPTY_DATA, ownerId: userId, outbox: [], rejected: [], alerts: {}, lastSyncedAt: null, syncMark: null });
         }
         const hasCopy = () => get().lastSyncedAt !== null || get().trades.length > 0;
         set({ status: hasCopy() ? 'ready' : 'loading', error: null });
@@ -628,14 +792,31 @@ export const useTrades = create<TradeState>()(
         const landed: Op[] = [];
         landedDuring.add(landed);
         try {
-          let data = await downloadAll();
+          // Usually only what changed since the last sync; everything when asked, once a day, or
+          // whenever the quick check can't vouch for the copy on this device.
+          const mark = get().syncMark;
+          const now = Date.now();
+          const quick = !full && mark !== null && now >= mark.fullAt && now - mark.fullAt < FULL_EVERY_MS;
+          const base: Data = { trades: get().trades, journal: get().journal, settings: get().settings };
+          let download = quick ? await downloadChanges(base, mark) : null;
           if (get().ownerId !== userId) return;
+          download ??= await downloadAll();
+          if (get().ownerId !== userId) return;
+          let data = download.data;
           // Lay every change made during the download over the server's copy, oldest first: those
           // already uploaded (the download may have missed them), then those still queued.
           for (const op of [...landed, ...get().outbox]) data = applyOp(data, op);
           const prev = get().trades;
           // Usually little or nothing changed: keep those objects, so nothing downstream redoes its work.
-          set({ ...keepUnchanged(get(), data), status: 'ready', error: null, syncState: 'idle', syncMessage: null, lastSyncedAt: Date.now() });
+          set({
+            ...keepUnchanged(get(), data),
+            status: 'ready',
+            error: null,
+            syncState: 'idle',
+            syncMessage: null,
+            lastSyncedAt: Date.now(),
+            syncMark: download.mark,
+          });
           if (!firstDownload) afterDownload(prev, get().trades);
           if (get().outbox.length > 0) void get().flush();
         } catch (e) {
@@ -662,16 +843,21 @@ export const useTrades = create<TradeState>()(
         syncState: 'idle',
         syncMessage: null,
         lastSyncedAt: null,
+        syncMark: null,
         alerts: {},
         hydrated: false,
 
         // Sign-in, the connection coming back and the app returning to the foreground often ask at
         // once; they share one sync, like `flush`. Changes made meanwhile are laid over its download.
-        syncFor: (userId) => {
+        // A full sync asked for during a quick one runs once that one is done.
+        syncFor: (userId, options) => {
+          const full = options?.full ?? false;
           const current = syncing;
-          if (current && current.userId === userId && get().ownerId === userId) return current.promise;
-          const run: SyncRun = { userId, promise: Promise.resolve() };
-          run.promise = sync(userId).finally(() => {
+          if (current && current.userId === userId && get().ownerId === userId) {
+            return full && !current.full ? current.promise.then(() => get().syncFor(userId, options)) : current.promise;
+          }
+          const run: SyncRun = { userId, full, promise: Promise.resolve() };
+          run.promise = sync(userId, full).finally(() => {
             if (syncing === run) syncing = null;
           });
           syncing = run;
@@ -734,6 +920,7 @@ export const useTrades = create<TradeState>()(
             syncState: 'idle',
             syncMessage: null,
             lastSyncedAt: null,
+            syncMark: null,
             alerts: {},
           }),
       };
@@ -742,7 +929,9 @@ export const useTrades = create<TradeState>()(
       // New key for the offline-first version; the server holds the real data, so old caches can go.
       name: 'pnl-tracker/data',
       version: 2,
-      storage: deviceStorage(),
+      // Trades are saved a month to a key: editing one rewrites that month, and no key outgrows
+      // what Android can read back.
+      storage: deviceStorage({ field: 'trades', pieceOf: (t) => (t as Partial<Trade>).date?.slice(0, 7) ?? 'undated' }),
       partialize: (s) => ({
         ownerId: s.ownerId,
         trades: s.trades,
@@ -752,6 +941,7 @@ export const useTrades = create<TradeState>()(
         rejected: s.rejected,
         alerts: s.alerts,
         lastSyncedAt: s.lastSyncedAt,
+        syncMark: s.syncMark,
       }),
       onRehydrateStorage: () => (state) => {
         const trades = state?.trades ?? [];

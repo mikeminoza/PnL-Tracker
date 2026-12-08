@@ -290,8 +290,14 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
 - Every change applies to the copy immediately and joins the outbox.
 - The outbox uploads in order: right away, when the connection returns, when the app comes back to the foreground,
   and every 30 seconds while something is waiting. Uploads are upserts by id, so retrying is harmless.
-- A full download only happens once the outbox is empty. Anything changed during a download is laid back on top, so
+- A download only happens once the outbox is empty. Anything changed during a download is laid back on top, so
   offline edits are never overwritten by an older server copy.
+- Usually a download fetches only the rows changed since the last one (by `updated_at`, re-reading the last 10 minutes
+  in case a slow save landed late), and row counts confirm nothing was deleted elsewhere. Everything is downloaded
+  instead on the first sync, on pull to refresh or Retry, once a day, after the server refuses a change, and whenever
+  the counts don't match or more than 1,000 rows changed.
+- On the device, trades are saved a month to a key (`src/lib/chunks.ts`), so editing one rewrites only that month and
+  no single value grows past what Android's storage can read back (about 2 MB).
 - If the server refuses a change (for example a value it doesn't accept), that change is dropped from the outbox and
   shown in the strip. Missing tables or columns are treated as "try again later", so nothing is lost before a
   migration has been run.
@@ -530,6 +536,7 @@ src/
     buddy-card.tsx           a buddy's card: mascot, level, grade, challenges, streak
   lib/
     store.ts                 offline-first data store and outbox sync with Supabase
+    chunks.ts                splitting a long list into saved pieces and joining it back in order
     pnl.ts                   Trade type, P&L and R math, stats, drawdown, streaks, ranges, breakdowns, tags
     report.ts                report card periods, highlights, discipline grade, share text
     game.ts                  levels, XP, weekly challenges, badges, costume unlocks, the avatar's mood

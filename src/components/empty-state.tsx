@@ -32,7 +32,7 @@ export function NoTrades({ title, body, loading }: { title: string; body: string
         <Txt variant="body" style={styles.body}>
           {error} Anything you log now is saved on this phone and uploads later.
         </Txt>
-        <Button label="Try again" onPress={() => userId && useTrades.getState().syncFor(userId)} style={styles.cta} />
+        <Button label="Try again" onPress={() => userId && useTrades.getState().syncFor(userId, { full: true })} style={styles.cta} />
         <Button label="Log a trade" kind="secondary" onPress={() => router.push('/trade')} style={styles.cta} />
       </View>
     );

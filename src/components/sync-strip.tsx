@@ -47,7 +47,7 @@ export function SyncStrip() {
           <Txt variant="small" color={p.ink} style={styles.flex} accessibilityLiveRegion="polite">
             {`Couldn’t refresh your trades. ${syncMessage ?? ''}`.trim()}
           </Txt>
-          <Action label="Retry" onPress={() => void useTrades.getState().syncFor(userId)} />
+          <Action label="Retry" onPress={() => void useTrades.getState().syncFor(userId, { full: true })} />
         </Strip>
       );
     }

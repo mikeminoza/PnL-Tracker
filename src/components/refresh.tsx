@@ -21,7 +21,7 @@ export function useTradeRefresh() {
         setPulled(true);
         void useTrades
           .getState()
-          .syncFor(userId)
+          .syncFor(userId, { full: true })
           .finally(() => setPulled(false));
       }}
       tintColor={p.muted}

@@ -60,7 +60,11 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
   const y = (v: number) => PAD_TOP + ((max - v) / span) * innerH;
   const zeroY = y(0);
 
-  const line = points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(pt.value).toFixed(1)}`).join(' ');
+  // A long history has several days to a pixel: draw only each 2px column's first, lowest,
+  // highest and last day, which looks the same and keeps every peak and dip.
+  const line = thinned(values, Math.max(2, Math.floor(innerW / 2)))
+    .map((i, k) => `${k === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(values[i]).toFixed(1)}`)
+    .join(' ');
   const area = `${line} L${x(points.length - 1).toFixed(1)},${zeroY.toFixed(1)} L0,${zeroY.toFixed(1)} Z`;
 
   const last = points[points.length - 1];
@@ -157,6 +161,28 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
       </View>
     </View>
   );
+}
+
+/**
+ * Which of `values` to draw when there are more than about two per column: in each of `columns`
+ * runs, its first, lowest, highest and last, in order. All of them when they fit.
+ */
+function thinned(values: number[], columns: number): number[] {
+  const n = values.length;
+  if (n <= columns * 2) return values.map((_, i) => i);
+  const out: number[] = [];
+  for (let c = 0; c < columns; c++) {
+    const from = Math.floor((c * n) / columns);
+    const to = Math.floor(((c + 1) * n) / columns) - 1;
+    let lo = from;
+    let hi = from;
+    for (let i = from + 1; i <= to; i++) {
+      if (values[i] < values[lo]) lo = i;
+      if (values[i] > values[hi]) hi = i;
+    }
+    for (const i of [from, Math.min(lo, hi), Math.max(lo, hi), to]) if (out[out.length - 1] !== i) out.push(i);
+  }
+  return out;
 }
 
 const styles = StyleSheet.create({

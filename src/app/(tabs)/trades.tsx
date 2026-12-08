@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -26,11 +26,13 @@ export default function TradesScreen() {
   const trades = useTrades((s) => s.trades);
   const refresh = useTradeRefresh();
   const [query, setQuery] = useState('');
+  // The box shows each key at once; the list follows when it can, so typing never waits on filtering.
+  const shownQuery = useDeferredValue(query);
   const [period, setPeriod] = useState<PeriodPick>(null);
   const [picking, setPicking] = useState(false);
 
   const { sections, count, net } = useMemo(() => {
-    const q = query.trim().toUpperCase();
+    const q = shownQuery.trim().toUpperCase();
     const inPeriod = period ? filterByPeriod(trades, period) : trades;
     const filtered = q
       ? inPeriod.filter(
@@ -54,7 +56,7 @@ export default function TradesScreen() {
       }
     }
     return { sections: out, count: filtered.length, net: total };
-  }, [trades, query, period]);
+  }, [trades, shownQuery, period]);
 
   if (trades.length === 0) {
     return (
@@ -138,8 +140,8 @@ export default function TradesScreen() {
         renderItem={({ item }) => <TradeRow trade={item} />}
         ListEmptyComponent={
           <Txt variant="body" style={[styles.noMatch, { color: p.muted }]}>
-            {query.trim()
-              ? `No trades match “${query.trim()}”${period ? ` in ${periodLabel(period)}` : ''}.`
+            {shownQuery.trim()
+              ? `No trades match “${shownQuery.trim()}”${period ? ` in ${periodLabel(period)}` : ''}.`
               : `No trades in ${periodLabel(period)}.`}
           </Txt>
         }
