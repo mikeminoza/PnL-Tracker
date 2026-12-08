@@ -9,13 +9,20 @@ import { Field, Input, Notice } from '@/components/form';
 import { ScreenHeader } from '@/components/screen-header';
 import { Button, Pnl, Rule, Segmented, Txt } from '@/components/ui';
 import {
-  FIELDS,
+  convertFills,
   convertRows,
   detectDateOrder,
+  detectDecimalMark,
+  fieldsFor,
+  guessLayout,
   guessMapping,
+  mappingFor,
   parseCsv,
   type DateOrder,
+  type DecimalMark,
   type FieldInfo,
+  type ImportResult,
+  type Layout,
   type Mapping,
 } from '@/lib/csv';
 import { useAuth } from '@/lib/auth';
@@ -29,6 +36,8 @@ interface Loaded {
   name: string;
   headers: string[];
   rows: string[][];
+  /** Worked out from every number in the file when it's picked. */
+  decimal: DecimalMark;
 }
 
 interface LoadedReport {
@@ -70,6 +79,7 @@ export default function ImportScreen() {
   const [report, setReport] = useState<LoadedReport | null>(null);
   const [file, setFile] = useState<Loaded | null>(null);
   const [mapping, setMapping] = useState<Mapping>({});
+  const [layout, setLayout] = useState<Layout>('trades');
   const [dateOrder, setDateOrder] = useState<DateOrder>('mdy');
   const [dateOrderKnown, setDateOrderKnown] = useState(true);
   const [buySellPrices, setBuySellPrices] = useState(false);
@@ -120,8 +130,9 @@ export default function ImportScreen() {
       const guess = guessMapping(headers);
       const order = guess.date !== undefined ? detectDateOrder(data.map((r) => r[guess.date!] ?? '')) : null;
       const priceHeaders = [guess.entryPrice, guess.exitPrice].map((i) => (i === undefined ? '' : headers[i].toLowerCase()));
-      setFile({ name: asset.name, headers, rows: data });
+      setFile({ name: asset.name, headers, rows: data, decimal: detectDecimalMark(data.flat()) });
       setMapping(guess);
+      setLayout(guessLayout(guess));
       setDateOrder(order ?? 'mdy');
       setDateOrderKnown(order !== null);
       setBuySellPrices(priceHeaders.some((h) => h.includes('buy') || h.includes('sell')));
@@ -132,10 +143,21 @@ export default function ImportScreen() {
     }
   };
 
-  const missing = FIELDS.filter((f) => f.required && mapping[f.key] === undefined);
-  const result = useMemo(
-    () => (file && missing.length === 0 ? convertRows(file.rows, mapping, { dateOrder, buySellPrices }, existing) : null),
-    [file, mapping, dateOrder, buySellPrices, existing, missing.length],
+  const fields = fieldsFor(layout);
+  const used = mappingFor(mapping, layout);
+  const missing = fields.filter((f) => f.required && used[f.key] === undefined);
+  const ready = missing.length === 0;
+  const result = useMemo(() => {
+    if (!file || !ready) return null;
+    const columns = mappingFor(mapping, layout);
+    return layout === 'fills'
+      ? convertFills(file.rows, columns, { dateOrder, decimal: file.decimal }, existing)
+      : convertRows(file.rows, columns, { dateOrder, buySellPrices, decimal: file.decimal }, existing);
+  }, [file, mapping, layout, dateOrder, buySellPrices, existing, ready]);
+  // Dates written year first (2026-11-30) read only one way, so there's no format to choose.
+  const yearFirst = useMemo(
+    () => !!file && mapping.date !== undefined && file.rows.every((r) => /^\d{4}[-/.]\d/.test(r[mapping.date!] ?? '')),
+    [file, mapping.date],
   );
 
   const runImport = (trades: TradeInput[]) => {
@@ -181,8 +203,8 @@ export default function ImportScreen() {
           </Txt>
           <Txt variant="bodyStrong">From any other broker</Txt>
           <Txt variant="body" color={p.muted}>
-            Export closed trades as a CSV file, one row per trade with a header line. It needs symbol, close date, quantity, entry
-            price and exit price. Side, fees, stop, multiplier, setups, mistakes and notes are picked up when they’re there.
+            Export your trade history as a CSV file with a header line. Either kind works: one row per trade, with entry and exit
+            prices, or one row per buy or sell, the way most brokers export fills. Buys and sells are paired into trades for you.
           </Txt>
           <Notice message={error} />
           <Button label={reading ? 'Reading the file…' : 'Choose a file'} onPress={pick} disabled={reading} />
@@ -205,21 +227,38 @@ export default function ImportScreen() {
             </Pressable>
           </View>
 
+          <View style={styles.option}>
+            <Txt variant="smallStrong">Each row in the file is</Txt>
+            <Segmented
+              options={[
+                { key: 'trades', label: 'A whole trade' },
+                { key: 'fills', label: 'One buy or sell' },
+              ]}
+              value={layout}
+              onChange={setLayout}
+            />
+            <Txt variant="tiny">
+              {layout === 'fills'
+                ? 'Each symbol’s buys and sells are paired in time order. A trade lasts until the position is back to zero, with adds and partial exits averaged into its prices.'
+                : 'Each row has its own entry and exit price.'}
+            </Txt>
+          </View>
+
           <Txt variant="h3">Match the columns</Txt>
           <Txt variant="small">We matched what we could by name. Tap a column to change it.</Txt>
-          {FIELDS.map((field) => (
+          {fields.map((field) => (
             <ColumnPicker
               key={field.key}
               field={field}
               headers={file.headers}
               sample={file.rows[0]}
-              value={mapping[field.key]}
-              taken={mapping}
+              value={used[field.key]}
+              taken={used}
               onChange={(i) => setMapping((m) => ({ ...m, [field.key]: i }))}
             />
           ))}
 
-          {mapping.date !== undefined && (
+          {mapping.date !== undefined && !yearFirst && (
             <View style={styles.option}>
               <Txt variant="smallStrong">Date format{dateOrderKnown ? '' : ', please check'}</Txt>
               <Segmented
@@ -233,18 +272,20 @@ export default function ImportScreen() {
             </View>
           )}
 
-          <View style={styles.option}>
-            <Txt variant="smallStrong">The price columns are</Txt>
-            <Segmented
-              options={[
-                { key: 'entry', label: 'Entry and exit' },
-                { key: 'buysell', label: 'Buy and sell' },
-              ]}
-              value={buySellPrices ? 'buysell' : 'entry'}
-              onChange={(v) => setBuySellPrices(v === 'buysell')}
-            />
-            <Txt variant="tiny">With buy and sell prices, a short’s sell price is used as its entry.</Txt>
-          </View>
+          {layout === 'trades' && (
+            <View style={styles.option}>
+              <Txt variant="smallStrong">The price columns are</Txt>
+              <Segmented
+                options={[
+                  { key: 'entry', label: 'Entry and exit' },
+                  { key: 'buysell', label: 'Buy and sell' },
+                ]}
+                value={buySellPrices ? 'buysell' : 'entry'}
+                onChange={(v) => setBuySellPrices(v === 'buysell')}
+              />
+              <Txt variant="tiny">With buy and sell prices, a short’s sell price is used as its entry.</Txt>
+            </View>
+          )}
 
           <Rule />
 
@@ -418,18 +459,41 @@ function ColumnPicker({
   );
 }
 
-function Preview({ result }: { result: ReturnType<typeof convertRows> }) {
+function Preview({ result }: { result: ImportResult }) {
   const p = usePalette();
   const firstFew = result.trades.slice(0, 3);
+  const open = result.open ?? [];
   return (
     <View style={styles.preview}>
       <Txt variant="bodyStrong">
         {result.trades.length} {result.trades.length === 1 ? 'trade' : 'trades'} ready to import
       </Txt>
+      {result.fills !== undefined && (
+        <Txt variant="small">
+          Paired from {result.fills} {result.fills === 1 ? 'buy or sell' : 'buys and sells'}.
+        </Txt>
+      )}
+      {result.oneWay && (
+        <Notice
+          tone="info"
+          message="Every row reads as the same direction, so nothing closes. Pick the column that says buy or sell, or check that sells have negative quantities."
+        />
+      )}
+      {open.length > 0 && (
+        <Txt variant="small">
+          Still open at the end of the file, so left out until they close:{' '}
+          {open
+            .slice(0, 4)
+            .map((o) => `${o.symbol} (${o.side} ${o.quantity})`)
+            .join(', ')}
+          {open.length > 4 ? ` and ${open.length - 4} more` : ''}. Import a later file once they’re closed.
+        </Txt>
+      )}
       {result.duplicates > 0 && (
         <Txt variant="small">
-          {result.duplicates} {result.duplicates === 1 ? 'row matches a trade' : 'rows match trades'} already in your account (or
-          repeated in the file) and will be skipped.
+          {result.fills !== undefined
+            ? `${result.duplicates} ${result.duplicates === 1 ? 'trade matches one' : 'trades match ones'} already in your account and will be skipped.`
+            : `${result.duplicates} ${result.duplicates === 1 ? 'row matches a trade' : 'rows match trades'} already in your account (or repeated in the file) and will be skipped.`}
         </Txt>
       )}
       {result.skipped.length > 0 && (

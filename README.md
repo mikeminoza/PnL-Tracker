@@ -93,6 +93,14 @@ and the web.
 - **CSV import**: works with any broker's export. Columns are matched by name and you can correct them. US and
   European dates and `$1,234.50`-style numbers are understood. Rows that match trades you already have are skipped, and
   rows that can't be read are listed with their line number.
+  - **One row per trade** (entry and exit price) or **one row per buy or sell** (fills, the way most brokers export
+    executions). A file with a plain price column and no exit price is read as fills.
+  - Fills are paired per symbol in time order (newest-first files are turned round). A trade runs from flat back to
+    flat: adds and partial exits average into its entry and exit prices, so its P&L is exact, and a fill that flips the
+    position closes the trade and opens the other way. Positions still open at the end of the file are left out and
+    listed, and so is a "sell to close" with nothing open before it.
+  - Whether a file writes decimals with a dot or a comma is worked out from the numbers that can only be read one way,
+    so `1.075` stays 1.075 (a forex price) unless the file is clearly European (`1.234,50`).
 - **MetaTrader 5**: an Expert Advisor sends closed positions automatically (MT5 desktop only), or import MT5's history
   report (HTML or Excel). The EA is one ready-made file: put it on a chart and type the code it shows into the app, with
   nothing to compile and no key to copy. MT5 trades use the broker's own profit + commission + swap, and are never
