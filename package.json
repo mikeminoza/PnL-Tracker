@@ -1,6 +1,7 @@
 {
   "name": "pnl-tracker",
   "version": "1.0.0",
+  "author": "Mike Arthur Miñoza",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",

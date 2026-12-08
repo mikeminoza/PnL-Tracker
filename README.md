@@ -574,3 +574,7 @@ public/                      files served from the website's root (LotlingSync.e
 - Sign in with Apple (required on the App Store when Google sign-in is offered)
 - Open positions and partial exits; multiple accounts and currencies
 - Broker auto-sync through Supabase Edge Functions
+
+## Author
+
+Made by Mike Arthur Miñoza.

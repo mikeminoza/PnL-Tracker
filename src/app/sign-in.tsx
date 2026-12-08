@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HelmetMark } from '@/components/brand-mark';
+import { Credit } from '@/components/credit';
 import { Field, Input, Notice } from '@/components/form';
 import { GoogleIcon } from '@/components/icons';
 import { Button, Glow, Rule, Segmented, Txt } from '@/components/ui';
@@ -76,7 +77,7 @@ export default function SignInScreen() {
     <KeyboardAvoidingView style={[styles.screen, { backgroundColor: p.paper }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.xxl * 1.5, paddingBottom: insets.bottom + Space.xxl }]}>
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.xxl * 1.5, paddingBottom: insets.bottom + Space.lg }]}>
         <Glow height={420} />
         <View style={styles.brand}>
           {/* Decorative: hidden from screen readers on every platform. */}
@@ -162,6 +163,8 @@ export default function SignInScreen() {
           onPress={google}
           disabled={busy !== null}
         />
+
+        <Credit />
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -172,6 +175,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
+    flexGrow: 1,
     paddingHorizontal: Space.gutter,
     gap: Space.lg,
     width: '100%',

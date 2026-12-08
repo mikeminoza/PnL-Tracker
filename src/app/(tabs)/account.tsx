@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Credit } from '@/components/credit';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { LevelHeader } from '@/components/game-cards';
 import { Button, Card, Glow, Rule, Txt } from '@/components/ui';
@@ -57,7 +58,7 @@ export default function AccountScreen() {
     <ScrollView
       style={styles.screen}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
+      contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + Space.md, paddingBottom: Space.lg }}>
       <Glow />
       <Txt variant="h1" accessibilityRole="header" style={styles.gutter}>
         Account
@@ -150,6 +151,8 @@ export default function AccountScreen() {
           }
         />
       </View>
+
+      <Credit version />
     </ScrollView>
   );
 }
