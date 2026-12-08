@@ -280,8 +280,9 @@ function LiveMascot({
   const face: Face = moving ? (costume.move.face ?? mood) : mood;
   const { beat, glance, beatFace } = useIdleBeats(live && !moving, mood, !LITE_MOTION);
   const frontArm = full && rightArmInFront(pose);
-  const waving = lively && frontArm && pose === 'wave' && !moving;
-  const waveOut = useWave(waving);
+  // The waving hand's two drawings stay (hidden) through a move, so it ending redraws nothing.
+  const waveHand = lively && frontArm && pose === 'wave';
+  const waveOut = useWave(waveHand && !moving);
 
   const [speech, setSpeech] = useState<string | null>(null);
 
@@ -355,9 +356,10 @@ function LiveMascot({
   const canvas = { width: size, height, viewBox: box(view) };
   const faceBox = within(FACE_BOX, view);
   const sproutBox = within(SPROUT_BOX, view);
-  const sparkles = !moving && (face === 'excited' || face === 'starry');
-  // While a move plays, its own layer draws the hat, the arms and the Z's.
-  const top = !moving && (!!costume.head || (frontArm && !waving) || sparkles || face === 'sleepy');
+  // What sits over the face at rest. While a move plays, its own layer draws the hat, the arms
+  // and the Z's, and this one is hidden rather than removed, so it ending redraws nothing.
+  const top = !!costume.head || (frontArm && !waveHand) || mood === 'excited' || mood === 'starry' || mood === 'sleepy';
+  const hideAtRest = moving ? styles.hidden : null;
 
   const figure = (
     <Animated.View style={[{ width: size, height }, bodyStyle]}>
@@ -369,10 +371,23 @@ function LiveMascot({
       )}
       <Animated.View style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 138) }, shiftStyle]}>
         {moving && costume.back && <MoveLayer part="back" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
-        <Svg {...canvas} style={StyleSheet.absoluteFill}>
-          <BodyDefs uid={uid} costume={costume} full={full} />
-          <UnderFace uid={uid} costume={costume} full={full} moving={moving} left={left} right={right} frontArm={frontArm} />
-        </Svg>
+        {/* The body at rest, and (while the figure can move) the bare body a move plays over:
+            torso, neck and helmet. Both stay drawn and swap by opacity, so a move starting or
+            ending redraws neither. */}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, hideAtRest]}>
+          <Svg {...canvas}>
+            <BodyDefs uid={uid} costume={costume} full={full} />
+            <UnderFace uid={uid} costume={costume} full={full} moving={false} left={left} right={right} frontArm={frontArm} />
+          </Svg>
+        </View>
+        {full && live && (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, !moving && styles.hidden]}>
+            <Svg {...canvas}>
+              <BodyDefs uid={uid} costume={costume} full={full} />
+              <UnderFace uid={uid} costume={costume} full={full} moving left={left} right={right} frontArm={frontArm} />
+            </Svg>
+          </View>
+        )}
         <Patch part={faceBox} view={view} unit={unit} style={eyesStyle}>
           <Eyes uid={`${uid}e`} visor={costume.visor} face={face} />
         </Patch>
@@ -392,15 +407,17 @@ function LiveMascot({
         )}
         {moving && <MoveLayer part="over" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
         {top && (
-          <Svg {...canvas} style={StyleSheet.absoluteFill} pointerEvents="none">
-            <OverFace uid={uid} costume={costume} face={face} left={left} right={right} frontArm={frontArm && !waving} />
-          </Svg>
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, hideAtRest]}>
+            <Svg {...canvas}>
+              <OverFace uid={uid} costume={costume} face={mood} left={left} right={right} frontArm={frontArm && !waveHand} />
+            </Svg>
+          </View>
         )}
-        {waving && (
-          <>
+        {waveHand && (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, hideAtRest]}>
             <RaisedArm style={armInStyle} canvas={canvas} uid={uid} costume={costume} left={left} right={right} />
             <RaisedArm style={armOutStyle} canvas={canvas} uid={uid} costume={costume} left={left} right={[right[0], -135]} />
-          </>
+          </View>
         )}
         <Patch part={sproutBox} view={view} unit={unit} style={[{ transformOrigin: pivot(sproutBox, 60, 15) }, sproutStyle]}>
           <Sprout uid={uid} stage={stage} grow={1} />
@@ -559,20 +576,27 @@ class MoveClock {
 }
 
 /**
- * Low-end phones draw a move every other frame at 60 Hz. Each drawn frame redraws the moving
- * layers' whole pictures (on Android, a fresh full-size bitmap per layer), so halving the frames
- * halves the work, and a cartoon move still reads fine at 30 fps.
+ * How often a move redraws its moving parts. Each redraw paints the moving layers' whole pictures
+ * on the CPU (on Android into a fresh bitmap per layer), so Android, and low-end iPhones, redraw
+ * them at about 30 fps: half the work, and a cartoon move still reads fine. The whole body's
+ * shift, tilt and scale is a view transform and keeps every frame.
  */
-const MOVE_FRAME_MS = LITE_MOTION ? 30 : 0;
+const MOVE_FRAME_MS = Platform.OS === 'android' || LITE_MOTION ? 30 : 0;
 
 /**
- * Android draws an <Svg> in software, into a fresh bitmap the size of the view in pixels, every
- * time anything in it changes. So the layers redrawn on every frame of a move are drawn at no
- * more than 2× pixel density (1.5× on low-end phones) and scaled up to size: on a typical
- * 2.75× phone that's about half the pixels to allocate and fill per frame, and in motion the
- * difference doesn't show. iOS and the web draw vectors on the GPU and keep full sharpness.
+ * react-native-svg paints an <Svg> on the CPU, at the screen's full pixel density, every time
+ * anything in it changes (on Android into a fresh bitmap). So the layers a move redraws are drawn
+ * at no more than 1.5× density on Android (1.25× on low-end phones) and 2× on iPhones, then
+ * scaled up to size: on a 2.75× phone that's under a third of the pixels per frame, on a 3×
+ * iPhone under half, and in motion the difference doesn't show. The figure at rest keeps full
+ * sharpness. The web draws vectors on the GPU and is left alone.
  */
-const MOVE_DENSITY = Platform.OS === 'android' ? Math.min(1, (LITE_MOTION ? 1.5 : 2) / PixelRatio.get()) : 1;
+const MOVE_DENSITY =
+  Platform.OS === 'android'
+    ? Math.min(1, (LITE_MOTION ? 1.25 : 1.5) / PixelRatio.get())
+    : Platform.OS === 'ios'
+      ? Math.min(1, 2 / PixelRatio.get())
+      : 1;
 
 /**
  * Plays a costume's move: its progress runs 0 → 1 over the move's duration. Plays when `playKey`
@@ -613,9 +637,9 @@ function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idle
         stop();
         return;
       }
+      shift.set(shiftOf(m.frame(k)));
       if (now - drawn >= MOVE_FRAME_MS) {
         drawn = now;
-        shift.set(shiftOf(m.frame(k)));
         clock.set(k);
       }
       raf.current = requestAnimationFrame(tick);
@@ -728,15 +752,18 @@ function useWave(on: boolean): SharedValue<number> {
 //   └ view moved by the body's shift             a transform on the UI thread, no redraw
 //     ├ back layer: cape, wings, tail…           during a move only: redrawn each frame
 //     ├ body: back pieces, torso, arms behind    redrawn when the pose or costume changes;
-//     │   the helmet, neck, helmet               during a move just torso, neck and helmet
+//     │   the helmet, neck, helmet               hidden during a move
+//     ├ bare body: torso, neck, helmet           drawn while the figure can move, shown during one
 //     ├ eyes (a patch over the visor)            a glance slides it; redrawn when the mood changes
 //     ├ blink or wink (same patch)               drawn once, shown for a moment by each beat
 //     ├ mask, glasses, beard (same patch)        the costume's face piece
 //     ├ over layer: hat, arms, props, effects    during a move only: redrawn each frame
-//     ├ hat, a raised hand, sparkles, Z's        at rest
-//     ├ the waving hand, in and out              two drawings, a wave swaps them
+//     ├ hat, a raised hand, sparkles, Z's        at rest; hidden during a move
+//     ├ the waving hand, in and out              two drawings, a wave swaps them; hidden during a move
 //     └ sprout (a patch of its own)              sways and grows as a view
 //
+// A move's layers are the only ones redrawn while it plays, at reduced density and (on Android)
+// about 30 fps; everything at rest is hidden and shown again rather than redrawn.
 // Costume previews and other figures that never move are one drawing (Still).
 
 /** Arm angles: the move's frame, else the pose, else what the costume rests in. */
@@ -944,7 +971,31 @@ function MoveLayer({
   const [left, right] = armsFor(pose, costume, costume.move.frame(a), false);
   const ctx = ctxFor(a, uid, left, right);
   const body = costume.body;
-  // Drawn smaller and scaled up to size on Android (see MOVE_DENSITY).
+  return (
+    <MoveCanvas canvas={canvas}>
+      {part === 'back' ? (
+        costume.back?.(ctx)
+      ) : (
+        <>
+          {body.pauldrons && (
+            <Defs>
+              <MetalGradient uid={uid} cloth={body.cloth} />
+            </Defs>
+          )}
+          {costume.head?.(ctx)}
+          <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />
+          <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
+          {body.pauldrons && <Pauldrons uid={uid} />}
+          {face === 'sleepy' && <Zzz />}
+          {costume.move.effect?.(a, ctx)}
+        </>
+      )}
+    </MoveCanvas>
+  );
+}
+
+/** A full-size layer for while a move plays: drawn smaller and scaled up to size (see MOVE_DENSITY). */
+function MoveCanvas({ canvas, children }: { canvas: { width: number; height: number; viewBox: string }; children: ReactNode }) {
   const k = MOVE_DENSITY;
   const width = canvas.width * k;
   const height = canvas.height * k;
@@ -955,23 +1006,7 @@ function MoveLayer({
   return (
     <View pointerEvents="none" style={fit}>
       <Svg width={width} height={height} viewBox={canvas.viewBox}>
-        {part === 'back' ? (
-          costume.back?.(ctx)
-        ) : (
-          <>
-            {body.pauldrons && (
-              <Defs>
-                <MetalGradient uid={uid} cloth={body.cloth} />
-              </Defs>
-            )}
-            {costume.head?.(ctx)}
-            <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />
-            <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
-            {body.pauldrons && <Pauldrons uid={uid} />}
-            {face === 'sleepy' && <Zzz />}
-            {costume.move.effect?.(a, ctx)}
-          </>
-        )}
+        {children}
       </Svg>
     </View>
   );
@@ -1463,6 +1498,9 @@ function Zzz() {
 }
 
 const styles = StyleSheet.create({
+  hidden: {
+    opacity: 0,
+  },
   bubble: {
     position: 'absolute',
     backgroundColor: '#FFFFFF',
