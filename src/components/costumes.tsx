@@ -1,3 +1,6 @@
+// Plain drawing functions: a move's frames are recorded by calling them outside React (see svg-picture.ts).
+'use no memo';
+
 import { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
 
 import type { Outfit } from '@/lib/game';

@@ -1,3 +1,6 @@
+// Plain drawing functions: a move's frames are recorded by calling them outside React (see svg-picture.ts).
+'use no memo';
+
 import type { ReactNode } from 'react';
 import { G } from 'react-native-svg';
 
@@ -29,6 +32,14 @@ export const SHOULDER_L: Point = [33, 90];
 export const SHOULDER_R: Point = [87, 90];
 
 export type Point = [number, number];
+
+/** A rectangle of the drawing, in its own units. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 /** [upper arm, forearm] in degrees: 0 points straight down, positive turns clockwise on screen. */
 export type ArmAngles = [number, number];
 

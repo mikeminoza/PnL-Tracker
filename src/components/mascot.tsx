@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { PixelRatio, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
+  useAnimatedReaction,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -13,12 +14,14 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { sproutStage, type Look, type Outfit } from '@/lib/game';
 import { LITE_MOTION, useAppInFront } from '@/lib/motion';
 import { Font } from '@/lib/theme';
 
 import { COSTUMES } from './costumes';
+import { FrameLayer, RECORDS, newFrameCache, recordFrame, type Frame } from './mascot-canvas';
 import {
   GOLD,
   INNER,
@@ -29,19 +32,21 @@ import {
   SHOULDER_L,
   SHOULDER_R,
   STROKE,
-  armJoints,
   line,
   starPath,
   type ArmAngles,
   type BodyStyle,
+  type Box,
   type Costume,
   type Ctx,
   type Face,
   type MoveFrame,
   type VisorColors,
 } from './mascot-kit';
+import { Arm, MetalGradient, Pauldrons, Zzz, armsFor, ctxFor, drawMove, frameCount, moveSamples, type MovePart, type Pose } from './mascot-moves';
 
 export type { Face } from './mascot-kit';
+export type { Pose } from './mascot-moves';
 
 /**
  * The app's mascot: a short, chubby little trader in a space helmet, with a sprout on top that
@@ -86,14 +91,6 @@ export function tierFor(level: number): Tier {
 // ---------------------------------------------------------------------------------------------
 // Poses
 
-/** A rectangle of the drawing, in its own units. */
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 // The full figure has headroom above it, so moves that rise (flying, hopping, floating) stay in view.
 const VIEW: Record<'full' | 'head', Box> = {
   full: { x: 0, y: -44, w: 120, h: 188 },
@@ -115,15 +112,6 @@ function within(part: Box, view: Box): Box {
 
 /** A point of the drawing as a transform origin for a view covering `part`. */
 const pivot = (part: Box, x: number, y: number) => `${((x - part.x) / part.w) * 100}% ${((y - part.y) / part.h) * 100}%`;
-
-export type Pose = 'stand' | 'wave' | 'cheer' | 'think';
-
-const POSES: Record<Pose, { left: ArmAngles; right: ArmAngles }> = {
-  stand: { left: REST_L, right: REST_R },
-  wave: { left: REST_L, right: [-112, -160] },
-  cheer: { left: [128, 158], right: [-128, -158] },
-  think: { left: REST_L, right: [-118, 165] },
-};
 
 /** A hand raised to wave or scratch the helmet comes in front of the helmet, so it can move without redrawing the figure. */
 const rightArmInFront = (pose: Pose) => pose === 'wave' || pose === 'think';
@@ -274,10 +262,14 @@ function LiveMascot({
   const costume = COSTUMES[look.outfit];
   const stage = sproutStage(level);
 
-  const shift = useSharedValue<BodyShift>(NO_SHIFT);
-  const motion = useMove(full && live, costume.move, playKey, full && lively && idleMoves ? 7500 : null, shift);
+  // The face a move makes, and its frames, recorded ahead of time on phones (see useMoveFrames).
+  const moveFace: Face = costume.move.face ?? mood;
+  const frames = useMoveFrames(full && !reduce, look.outfit, pose, moveFace);
+  const motion = useMove(full && live, costume.move, playKey, full && lively && idleMoves ? 7500 : null, frames !== null);
   const moving = motion.moving;
-  const face: Face = moving ? (costume.move.face ?? mood) : mood;
+  const face: Face = moving ? moveFace : mood;
+  // The body's shift, tilt and scale through the move, sampled on the same frames.
+  const samples = useMemo(() => moveSamples(costume.move, frameCount(costume.move.duration, MOVE_FPS)), [costume]);
   const { beat, glance, beatFace } = useIdleBeats(live && !moving, mood, !LITE_MOTION);
   const frontArm = full && rightArmInFront(pose);
   // The waving hand's two drawings stay (hidden) through a move, so it ending redraws nothing.
@@ -329,11 +321,21 @@ function LiveMascot({
     () => ({ transform: [{ rotate: `${sway.get() * 5}deg` }, { scale: typeof grow === 'number' ? grow : grow.get() }] }),
     [grow],
   );
-  // The move's shift, tilt and scale, pivoting at the feet, also as a view.
+  // The move's shift, tilt and scale, pivoting at the feet, also as a view: read on the UI thread
+  // from the samples for the move's progress, eased between them.
+  const { progress, active } = motion;
   const shiftStyle = useAnimatedStyle(() => {
-    const m = shift.get();
-    return { transform: [{ translateX: m.dx * unit }, { translateY: m.dy * unit }, { rotate: `${m.rot}deg` }, { scale: m.s }] };
-  }, [unit]);
+    if (!active.get()) return { transform: [{ translateX: 0 }, { translateY: 0 }, { rotate: '0deg' }, { scale: 1 }] };
+    const last = samples.length / 4 - 1;
+    const at = Math.min(1, Math.max(0, progress.get())) * last;
+    const i = Math.min(last - 1, Math.floor(at));
+    const t = at - i;
+    const dx = samples[i * 4] + (samples[i * 4 + 4] - samples[i * 4]) * t;
+    const dy = samples[i * 4 + 1] + (samples[i * 4 + 5] - samples[i * 4 + 1]) * t;
+    const rot = samples[i * 4 + 2] + (samples[i * 4 + 6] - samples[i * 4 + 2]) * t;
+    const s = samples[i * 4 + 3] + (samples[i * 4 + 7] - samples[i * 4 + 3]) * t;
+    return { transform: [{ translateX: dx * unit }, { translateY: dy * unit }, { rotate: `${rot}deg` }, { scale: s }] };
+  }, [unit, samples]);
   // Blinks and winks swap the eyes for the beat's face; a glance slides both.
   const eyesStyle = useAnimatedStyle(() => ({ opacity: 1 - beat.get(), transform: [{ translateX: glance.get() * 2.6 * unit }] }), [unit]);
   const beatStyle = useAnimatedStyle(() => ({ opacity: beat.get(), transform: [{ translateX: glance.get() * 2.6 * unit }] }), [unit]);
@@ -354,6 +356,8 @@ function LiveMascot({
 
   const [left, right] = armsFor(pose, costume, NO_FRAME, false);
   const canvas = { width: size, height, viewBox: box(view) };
+  const draw = (part: MovePart, a: number) => drawMove(part, a, uid, costume, pose, moveFace);
+  const layer = { frames, moving, progress, draw, canvas };
   const faceBox = within(FACE_BOX, view);
   const sproutBox = within(SPROUT_BOX, view);
   // What sits over the face at rest. While a move plays, its own layer draws the hat, the arms
@@ -370,7 +374,7 @@ function LiveMascot({
         </Svg>
       )}
       <Animated.View style={[StyleSheet.absoluteFill, { transformOrigin: at(60, 138) }, shiftStyle]}>
-        {moving && costume.back && <MoveLayer part="back" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
+        {costume.back && <MoveLayer part="back" {...layer} />}
         {/* The body at rest, and (while the figure can move) the bare body a move plays over:
             torso, neck and helmet. Both stay drawn and swap by opacity, so a move starting or
             ending redraws neither. */}
@@ -405,7 +409,7 @@ function LiveMascot({
             {costume.face(ctxFor(moving ? 0 : null, `${uid}m`, left, right))}
           </Patch>
         )}
-        {moving && <MoveLayer part="over" clock={motion.clock} uid={uid} costume={costume} pose={pose} face={face} canvas={canvas} />}
+        <MoveLayer part="over" {...layer} />
         {top && (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, hideAtRest]}>
             <Svg {...canvas}>
@@ -529,128 +533,206 @@ export function MascotAvatar({
 // ---------------------------------------------------------------------------------------------
 // Motion
 
-/** The whole body's shift, tilt (degrees, around the feet) and scale during a move. */
-interface BodyShift {
-  dx: number;
-  dy: number;
-  rot: number;
-  s: number;
+/** How many frames a second a move is recorded in: fewer on low-end phones, which record slower and have less memory to keep them in. */
+const MOVE_FPS = LITE_MOTION ? 30 : 60;
+
+/** A move's recorded frames: what's behind the body (when the costume has anything there) and what's over it. */
+interface MoveFrames {
+  back: Frame[] | null;
+  over: Frame[];
 }
 
-const NO_SHIFT: BodyShift = { dx: 0, dy: 0, rot: 0, s: 1 };
-const shiftOf = (f: MoveFrame): BodyShift => ({ dx: f.dx ?? 0, dy: f.dy ?? 0, rot: f.rot ?? 0, s: f.scale ?? 1 });
+/**
+ * What a figure's move layers draw from: its recorded frames; 'svg' to draw the move live with
+ * react-native-svg instead (on the web, or if it couldn't be recorded); null while it's recorded.
+ */
+type MoveSource = MoveFrames | 'svg' | null;
+
+interface Recording {
+  promise: Promise<MoveFrames | null>;
+  /** Set once it's done: the frames, or null if the drawing couldn't be recorded. */
+  done?: { frames: MoveFrames | null };
+}
+
+/** Recordings by costume, pose and face, shared by every figure. The few used last are kept. */
+const recordings = new Map<string, Recording>();
+const RECORDINGS_KEPT = 4;
+
+/** How long one slice of recording may run before the JS thread gets a frame back. */
+const RECORD_SLICE_MS = 6;
+
+const recordingKey = (outfit: Outfit, pose: Pose, face: Face) => `${outfit}|${pose}|${face === 'sleepy' ? 'zzz' : ''}`;
 
 /**
- * Whether a move is playing, and its progress 0 → 1. The mascot listens for the start and the end;
- * only the layers drawing the moving parts listen to the progress.
+ * Records every frame of a costume's move in a pose, a slice at a time between frames so the app
+ * stays responsive: a fraction of a second of drawing on a phone, once per costume and pose.
  */
-class MoveClock {
-  private a = 0;
-  private playing = false;
+function recordMove(outfit: Outfit, pose: Pose, face: Face): Recording {
+  const key = recordingKey(outfit, pose, face);
+  const hit = recordings.get(key);
+  if (hit) {
+    recordings.delete(key);
+    recordings.set(key, hit);
+    return hit;
+  }
+  const costume = COSTUMES[outfit];
+  const count = frameCount(costume.move.duration, MOVE_FPS);
+  const recording: Recording = {
+    promise: new Promise((resolve) => {
+      const cache = newFrameCache();
+      const back: Frame[] = [];
+      const over: Frame[] = [];
+      let i = 0;
+      const slice = () => {
+        const until = Date.now() + RECORD_SLICE_MS;
+        try {
+          while (i < count && Date.now() < until) {
+            const a = i / (count - 1);
+            if (costume.back) back.push(recordFrame(drawMove('back', a, 'm', costume, pose, face), VIEW.full, cache));
+            over.push(recordFrame(drawMove('over', a, 'm', costume, pose, face), VIEW.full, cache));
+            i += 1;
+          }
+        } catch (error) {
+          if (__DEV__) console.warn(`Couldn't record the ${outfit} move; drawing it live instead.`, error);
+          recording.done = { frames: null };
+          resolve(null);
+          return;
+        }
+        if (i < count) {
+          setTimeout(slice, 0);
+          return;
+        }
+        const frames: MoveFrames = { back: costume.back ? back : null, over };
+        recording.done = { frames };
+        resolve(frames);
+      };
+      setTimeout(slice, 0);
+    }),
+  };
+  recordings.set(key, recording);
+  for (const old of recordings.keys()) {
+    if (recordings.size <= RECORDINGS_KEPT) break;
+    recordings.delete(old);
+  }
+  return recording;
+}
+
+/**
+ * Where a figure's move is drawn from (see MoveSource). Phones record the frames once the figure
+ * can move, so they're ready before its first move; until then this is null.
+ */
+function useMoveFrames(on: boolean, outfit: Outfit, pose: Pose, face: Face): MoveSource {
+  const key = recordingKey(outfit, pose, face);
+  const [recorded, setRecorded] = useState<{ key: string; frames: MoveFrames | null } | null>(null);
+  useEffect(() => {
+    if (!on || !RECORDS) return;
+    let current = true;
+    void recordMove(outfit, pose, face).promise.then((frames) => {
+      if (current) setRecorded({ key, frames });
+    });
+    return () => {
+      current = false;
+    };
+  }, [on, key, outfit, pose, face]);
+  if (!RECORDS) return 'svg';
+  // A recording already done (another figure's, or this one's before a costume change) is used at once.
+  const done = recorded?.key === key ? recorded : recordings.get(key)?.done;
+  if (!done) return null;
+  return done.frames ?? 'svg';
+}
+
+/**
+ * Whether a move is playing, kept outside React state: plays start and stop from effects, timers
+ * and the end of the UI thread's animation, and the mascot re-renders only when it changes.
+ */
+class Playing {
+  private on = false;
   private listeners = new Set<() => void>();
-  get = () => this.a;
-  isPlaying = () => this.playing;
+  get = () => this.on;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
   };
-  start() {
-    this.a = 0;
-    this.playing = true;
-    this.emit();
-  }
-  set(a: number) {
-    this.a = a;
-    this.emit();
-  }
-  end() {
-    if (!this.playing) return;
-    this.playing = false;
-    this.emit();
-  }
-  private emit() {
+  set(on: boolean) {
+    if (on === this.on) return;
+    this.on = on;
     this.listeners.forEach((listener) => listener());
   }
 }
 
 /**
- * How often a move redraws its moving parts. Each redraw paints the moving layers' whole pictures
- * on the CPU (on Android into a fresh bitmap per layer), so Android, and low-end iPhones, redraw
- * them at about 30 fps: half the work, and a cartoon move still reads fine. The whole body's
- * shift, tilt and scale is a view transform and keeps every frame.
- */
-const MOVE_FRAME_MS = Platform.OS === 'android' || LITE_MOTION ? 30 : 0;
-
-/**
- * react-native-svg paints an <Svg> on the CPU, at the screen's full pixel density, every time
- * anything in it changes (on Android into a fresh bitmap). So the layers a move redraws are drawn
- * at no more than 1.5× density on Android (1.25× on low-end phones) and 2× on iPhones, then
- * scaled up to size: on a 2.75× phone that's under a third of the pixels per frame, on a 3×
- * iPhone under half, and in motion the difference doesn't show. The figure at rest keeps full
- * sharpness. The web draws vectors on the GPU and is left alone.
- */
-const MOVE_DENSITY =
-  Platform.OS === 'android'
-    ? Math.min(1, (LITE_MOTION ? 1.25 : 1.5) / PixelRatio.get())
-    : Platform.OS === 'ios'
-      ? Math.min(1, 2 / PixelRatio.get())
-      : 1;
-
-/**
- * Plays a costume's move: its progress runs 0 → 1 over the move's duration. Plays when `playKey`
- * changes (and on first show when given), every `idleEvery` ms, or when asked.
+ * Plays a costume's move: `progress` runs 0 → 1 over its duration on the UI thread, and `active`
+ * is true from its start to its end. Plays when `playKey` changes (and on first show when given),
+ * every `idleEvery` ms, or when asked; a play asked for before the frames are `ready` starts as
+ * soon as they are.
  *
- * Only the start and the end re-render the mascot. In between, each frame sets the body's shift
- * (applied as a view transform on the UI thread) and ticks the clock, which re-renders just the
- * small layers with the moving parts.
+ * Only the start and the end re-render the mascot. In between, the UI thread reads the progress
+ * for the body's shift and for the frame to show, and the JS thread isn't involved at all.
  */
-function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idleEvery: number | null, shift: SharedValue<BodyShift>) {
-  const [clock] = useState(() => new MoveClock());
-  const moving = useSyncExternalStore(clock.subscribe, clock.isPlaying, clock.isPlaying);
-  const raf = useRef(0);
-  // The costume can change while a move plays (picking a costume plays its move), so ticks read the latest.
+function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idleEvery: number | null, ready: boolean) {
+  const progress = useSharedValue(0);
+  const active = useSharedValue(false);
+  const [playing] = useState(() => new Playing());
+  const moving = useSyncExternalStore(playing.subscribe, playing.get, playing.get);
+  // The costume can change while a move plays (picking a costume plays its move), so a play reads the latest.
   const current = useRef(move);
   useEffect(() => {
     current.current = move;
   });
+  // Plays are counted, so the end of one that was cut short doesn't end the next.
+  const plays = useRef(0);
+  const waiting = useRef(false);
 
-  const stop = useCallback(() => {
-    cancelAnimationFrame(raf.current);
-    shift.set(NO_SHIFT);
-    clock.end();
-  }, [clock, shift]);
+  const finish = useCallback(
+    (play: number) => {
+      if (play !== plays.current) return;
+      active.set(false);
+      playing.set(false);
+    },
+    [active, playing],
+  );
+
+  const halt = useCallback(() => {
+    plays.current += 1;
+    cancelAnimation(progress);
+    active.set(false);
+    playing.set(false);
+  }, [progress, active, playing]);
+
+  const start = useCallback(() => {
+    waiting.current = false;
+    plays.current += 1;
+    const play = plays.current;
+    cancelAnimation(progress);
+    progress.set(0);
+    active.set(true);
+    playing.set(true);
+    progress.set(
+      withTiming(1, { duration: current.current.duration, easing: Easing.linear }, (finished) => {
+        if (finished) scheduleOnRN(finish, play);
+      }),
+    );
+  }, [progress, active, playing, finish]);
 
   const play = useCallback(() => {
     if (!enabled) return;
-    cancelAnimationFrame(raf.current);
-    shift.set(shiftOf(current.current.frame(0)));
-    clock.start();
-    const t0 = Date.now();
-    let drawn = t0;
-    const tick = () => {
-      const m = current.current;
-      const now = Date.now();
-      const k = (now - t0) / m.duration;
-      if (k >= 1) {
-        stop();
-        return;
-      }
-      shift.set(shiftOf(m.frame(k)));
-      if (now - drawn >= MOVE_FRAME_MS) {
-        drawn = now;
-        clock.set(k);
-      }
-      raf.current = requestAnimationFrame(tick);
-    };
-    raf.current = requestAnimationFrame(tick);
-  }, [enabled, clock, shift, stop]);
+    if (ready) start();
+    else waiting.current = true;
+  }, [enabled, ready, start]);
 
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(() => () => cancelAnimation(progress), [progress]);
   useEffect(() => {
-    if (!enabled) stop();
-  }, [enabled, stop]);
+    if (enabled) return;
+    waiting.current = false;
+    halt();
+  }, [enabled, halt]);
+  // New frames are on their way (another costume or pose): what was playing stops, and a play that waited for them starts.
+  useEffect(() => {
+    if (!ready) halt();
+    else if (waiting.current && enabled) start();
+  }, [ready, enabled, halt, start]);
   // Plays each key once: a screen that pauses while hidden doesn't replay the move when it comes back.
   const played = useRef<unknown>(undefined);
   useEffect(() => {
@@ -663,7 +745,7 @@ function useMove(enabled: boolean, move: Costume['move'], playKey: unknown, idle
     const timer = setInterval(play, idleEvery);
     return () => clearInterval(timer);
   }, [idleEvery, play]);
-  return { clock, moving: enabled && moving, play };
+  return { progress, active, moving: enabled && moving, play };
 }
 
 /**
@@ -745,40 +827,27 @@ function useWave(on: boolean): SharedValue<number> {
 // Drawing in layers
 //
 // react-native-svg redraws a whole <Svg> whenever anything inside it changes (on Android, into a
-// fresh bitmap, in software), so a live figure is drawn in layers, and anything that changes
-// often either moves a layer as a view or redraws only a small one:
+// fresh bitmap, in software), so a live figure is drawn in layers that are drawn once and then
+// moved, swapped or hidden as views, and a move's moving parts are recorded ahead of time:
 //
 //   backdrop (glow, shadow)                      never redrawn; stays put during a move
 //   └ view moved by the body's shift             a transform on the UI thread, no redraw
-//     ├ back layer: cape, wings, tail…           during a move only: redrawn each frame
+//     ├ back layer: cape, wings, tail…           the move's recorded frames, shown during one
 //     ├ body: back pieces, torso, arms behind    redrawn when the pose or costume changes;
 //     │   the helmet, neck, helmet               hidden during a move
 //     ├ bare body: torso, neck, helmet           drawn while the figure can move, shown during one
 //     ├ eyes (a patch over the visor)            a glance slides it; redrawn when the mood changes
 //     ├ blink or wink (same patch)               drawn once, shown for a moment by each beat
 //     ├ mask, glasses, beard (same patch)        the costume's face piece
-//     ├ over layer: hat, arms, props, effects    during a move only: redrawn each frame
+//     ├ over layer: hat, arms, props, effects    the move's recorded frames, shown during one
 //     ├ hat, a raised hand, sparkles, Z's        at rest; hidden during a move
 //     ├ the waving hand, in and out              two drawings, a wave swaps them; hidden during a move
 //     └ sprout (a patch of its own)              sways and grows as a view
 //
-// A move's layers are the only ones redrawn while it plays, at reduced density and (on Android)
-// about 30 fps; everything at rest is hidden and shown again rather than redrawn.
+// On a phone a move redraws nothing on the JS thread: the UI thread picks the recorded frame for
+// its progress and the GPU draws it (mascot-canvas.native.tsx). On the web, or if a costume's
+// move can't be recorded, the move layers are drawn live with react-native-svg instead.
 // Costume previews and other figures that never move are one drawing (Still).
-
-/** Arm angles: the move's frame, else the pose, else what the costume rests in. */
-function armsFor(pose: Pose, costume: Costume, frame: MoveFrame, waving: boolean): [ArmAngles, ArmAngles] {
-  const base = POSES[pose];
-  const left = frame.left ?? (pose === 'cheer' ? base.left : (costume.rest?.left ?? base.left));
-  const right = frame.right ?? (pose === 'stand' ? (costume.rest?.right ?? base.right) : base.right);
-  return [left, waving ? [right[0], -135] : right];
-}
-
-function ctxFor(a: number | null, uid: string, left: ArmAngles, right: ArmAngles): Ctx {
-  const lj = armJoints(SHOULDER_L, left);
-  const rj = armJoints(SHOULDER_R, right);
-  return { a, uid, hands: { left: { at: lj.hand, angle: left[1] }, right: { at: rj.hand, angle: right[1] } } };
-}
 
 /** The whole figure in one drawing: at rest, or frozen at point `a` of its move. */
 function Still({
@@ -933,7 +1002,7 @@ function RaisedArm({
   right,
 }: {
   style: LayerStyle;
-  canvas: { width: number; height: number; viewBox: string };
+  canvas: LayerCanvas;
   uid: string;
   costume: Costume;
   left: ArmAngles;
@@ -949,65 +1018,52 @@ function RaisedArm({
   );
 }
 
-/** The moving parts behind the body (`back`) or in front of it (`over`), redrawn on every tick of the move. */
+/** The size and view box of a full-size layer. */
+type LayerCanvas = { width: number; height: number; viewBox: string };
+
+/**
+ * The moving parts behind the body (`back`) or in front of it (`over`) while a move plays. With
+ * recorded frames it stays mounted, hidden between moves, so a move starting or ending mounts
+ * nothing; drawn live, it's there only while the move plays.
+ */
 function MoveLayer({
   part,
-  clock,
-  uid,
-  costume,
-  pose,
-  face,
+  frames,
+  moving,
+  progress,
+  draw,
   canvas,
 }: {
-  part: 'back' | 'over';
-  clock: MoveClock;
-  uid: string;
-  costume: Costume;
-  pose: Pose;
-  face: Face | 'blink';
-  canvas: { width: number; height: number; viewBox: string };
+  part: MovePart;
+  frames: MoveSource;
+  moving: boolean;
+  progress: SharedValue<number>;
+  draw: (part: MovePart, a: number) => ReactNode;
+  canvas: LayerCanvas;
 }) {
-  const a = useSyncExternalStore(clock.subscribe, clock.get, clock.get);
-  const [left, right] = armsFor(pose, costume, costume.move.frame(a), false);
-  const ctx = ctxFor(a, uid, left, right);
-  const body = costume.body;
+  if (frames === null) return null;
+  if (frames === 'svg') return moving ? <LiveMoveLayer part={part} progress={progress} draw={draw} canvas={canvas} /> : null;
+  const recorded = part === 'back' ? frames.back : frames.over;
+  if (!recorded) return null;
   return (
-    <MoveCanvas canvas={canvas}>
-      {part === 'back' ? (
-        costume.back?.(ctx)
-      ) : (
-        <>
-          {body.pauldrons && (
-            <Defs>
-              <MetalGradient uid={uid} cloth={body.cloth} />
-            </Defs>
-          )}
-          {costume.head?.(ctx)}
-          <Arm shoulder={SHOULDER_L} angles={left} body={body} prop={costume.hold?.left?.(ctx)} upright={costume.upright?.left} />
-          <Arm shoulder={SHOULDER_R} angles={right} body={body} prop={costume.hold?.right?.(ctx)} upright={costume.upright?.right} />
-          {body.pauldrons && <Pauldrons uid={uid} />}
-          {face === 'sleepy' && <Zzz />}
-          {costume.move.effect?.(a, ctx)}
-        </>
-      )}
-    </MoveCanvas>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, !moving && styles.hidden]}>
+      <FrameLayer frames={recorded} progress={progress} width={canvas.width} height={canvas.height} scale={canvas.width / VIEW.full.w} />
+    </View>
   );
 }
 
-/** A full-size layer for while a move plays: drawn smaller and scaled up to size (see MOVE_DENSITY). */
-function MoveCanvas({ canvas, children }: { canvas: { width: number; height: number; viewBox: string }; children: ReactNode }) {
-  const k = MOVE_DENSITY;
-  const width = canvas.width * k;
-  const height = canvas.height * k;
-  const fit: StyleProp<ViewStyle> =
-    k === 1
-      ? StyleSheet.absoluteFill
-      : { position: 'absolute', width, height, left: (canvas.width - width) / 2, top: (canvas.height - height) / 2, transform: [{ scale: 1 / k }] };
+/** A move layer drawn live with react-native-svg, redrawn for each step of the move's progress. */
+function LiveMoveLayer({ part, progress, draw, canvas }: { part: MovePart; progress: SharedValue<number>; draw: (part: MovePart, a: number) => ReactNode; canvas: LayerCanvas }) {
+  const [a, setA] = useState(0);
+  useAnimatedReaction(
+    () => progress.get(),
+    (now, before) => {
+      if (now !== before) scheduleOnRN(setA, now);
+    },
+  );
   return (
-    <View pointerEvents="none" style={fit}>
-      <Svg width={width} height={height} viewBox={canvas.viewBox}>
-        {children}
-      </Svg>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg {...canvas}>{draw(part, a)}</Svg>
     </View>
   );
 }
@@ -1074,16 +1130,6 @@ function HelmetClip({ id }: { id: string }) {
     <ClipPath id={id}>
       <Rect x={22} y={14} width={76} height={68} rx={33} />
     </ClipPath>
-  );
-}
-
-function MetalGradient({ uid, cloth }: { uid: string; cloth: BodyStyle['cloth'] }) {
-  return (
-    <LinearGradient id={`${uid}metal`} x1="0" y1="0" x2="1" y2="1">
-      <Stop offset="0" stopColor={cloth.light} />
-      <Stop offset="0.45" stopColor={cloth.fill} />
-      <Stop offset="1" stopColor={cloth.deep} />
-    </LinearGradient>
   );
 }
 
@@ -1232,42 +1278,6 @@ function Neck({ uid, body }: { uid: string; body: BodyStyle }) {
     case 'none':
       return <Ellipse cx={60} cy={84} rx={26} ry={6.5} fill={c.shade} {...line} />;
   }
-}
-
-/** Plates over the shoulders, for armor. */
-function Pauldrons({ uid }: { uid: string }) {
-  const plate = (
-    <G>
-      <Path d="M20 98 Q18 84 34 81 Q42.5 82.5 42 92 Q31 90.5 20 98 Z" fill={`url(#${uid}metal)`} {...line} />
-      <Path d="M23.5 92.5 Q29.5 87.5 38 88" stroke="#FFFFFF" strokeOpacity={0.55} strokeWidth={1.3} fill="none" strokeLinecap="round" />
-      <Circle cx={34.5} cy={85} r={1.2} fill={OUTLINE} fillOpacity={0.6} />
-    </G>
-  );
-  return (
-    <G>
-      {plate}
-      <G transform="translate(120 0) scale(-1 1)">{plate}</G>
-    </G>
-  );
-}
-
-/** A short, puffy sleeve from the shoulder through the elbow to the cuff, a prop if held, then a round glove. */
-function Arm({ shoulder, angles, body, prop, upright }: { shoulder: [number, number]; angles: ArmAngles; body: BodyStyle; prop?: ReactNode; upright?: boolean }) {
-  const [sx, sy] = shoulder;
-  const { elbow, cuff, hand } = armJoints(shoulder, angles);
-  const d = `M${sx} ${sy} L${elbow[0].toFixed(2)} ${elbow[1].toFixed(2)} L${cuff[0].toFixed(2)} ${cuff[1].toFixed(2)}`;
-  return (
-    <G>
-      <Path d={d} stroke={OUTLINE} strokeWidth={15.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-      <Path d={d} stroke={body.sleeve.fill} strokeWidth={10.2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-      <Path d={d} stroke={body.sleeve.light} strokeOpacity={0.55} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" fill="none" transform="translate(-1.6 -1.4)" />
-      {body.elbow && <Circle cx={elbow[0]} cy={elbow[1]} r={4.8} fill={body.elbow} stroke={OUTLINE} strokeWidth={1.6} />}
-      <Circle cx={cuff[0]} cy={cuff[1]} r={6.4} fill={body.sleeve.cuff} stroke={OUTLINE} strokeWidth={STROKE} />
-      {prop && <G transform={`translate(${hand[0].toFixed(2)} ${hand[1].toFixed(2)})${upright ? '' : ` rotate(${angles[1].toFixed(1)})`}`}>{prop}</G>}
-      <Circle cx={hand[0]} cy={hand[1]} r={5.8} fill={body.hand} stroke={OUTLINE} strokeWidth={STROKE} />
-      <Circle cx={hand[0] - 1.7} cy={hand[1] - 1.8} r={1.5} fill="#FFFFFF" fillOpacity={0.35} />
-    </G>
-  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1482,17 +1492,6 @@ function Sparkles() {
       <Path d={starPath(106, 44, 3.6)} fill={GOLD} />
       <Path d={starPath(100, 16, 2.6)} fill={GOLD} />
       <Path d={starPath(18, 60, 2.4)} fill={GOLD} />
-    </G>
-  );
-}
-
-/** Two little Z's drifting up from the helmet. */
-function Zzz() {
-  const z = (x: number, y: number, s: number) => `M${x} ${y} h${s} l${-s} ${s} h${s}`;
-  return (
-    <G>
-      <Path d={z(92, 12, 6.5)} stroke="#C9C9D1" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-      <Path d={z(102, 0, 4.5)} stroke="#C9C9D1" strokeOpacity={0.7} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" fill="none" />
     </G>
   );
 }
