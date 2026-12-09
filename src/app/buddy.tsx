@@ -1,13 +1,15 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BuddyCardView } from '@/components/buddy-card';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { ShareIcon } from '@/components/icons';
 import { ScreenHeader } from '@/components/screen-header';
+import { InviteShareCard } from '@/components/share-cards';
+import { ShareSheet, ShareSwitch } from '@/components/share-sheet';
 import { Button, Card, Glow, PressableScale, Txt } from '@/components/ui';
 import {
   MAX_BUDDIES,
@@ -27,6 +29,7 @@ import {
 } from '@/lib/buddy';
 import { toKey, weekStart } from '@/lib/dates';
 import { TILT_LOSSES } from '@/lib/pnl';
+import { setInviteShare, useSharePrefs } from '@/lib/share-prefs';
 import { Font, Radius, Space, usePalette } from '@/lib/theme';
 
 function close() {
@@ -70,7 +73,9 @@ export default function BuddyScreen() {
   const [invite, setInvite] = useState<Invite | null>(null);
   const [inviteBusy, setInviteBusy] = useState<'load' | 'new' | null>('load');
   const [inviteError, setInviteError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<'code' | 'message' | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const showStats = useSharePrefs((s) => s.invite.stats);
 
   const [buddies, setBuddies] = useState<Buddy[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -125,7 +130,7 @@ export default function BuddyScreen() {
 
   useEffect(() => {
     if (!copied) return;
-    const timer = setTimeout(() => setCopied(null), 2500);
+    const timer = setTimeout(() => setCopied(false), 2500);
     return () => clearTimeout(timer);
   }, [copied]);
 
@@ -150,27 +155,10 @@ export default function BuddyScreen() {
     void loadInvite(true);
   };
 
-  const share = async () => {
-    if (!invite) return;
-    const message = inviteMessage(invite.code);
-    const copy = async () => {
-      await Clipboard.setStringAsync(message);
-      setCopied('message');
-    };
-    // Most desktop browsers have no share sheet, so copy the message there instead.
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && !navigator.share) return copy();
-    try {
-      await Share.share({ message, title: 'Be my Lotling buddy' });
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') return;
-      await copy();
-    }
-  };
-
   const copyCode = async () => {
     if (!invite) return;
     await Clipboard.setStringAsync(formatCode(invite.code));
-    setCopied('code');
+    setCopied(true);
   };
 
   const code = normalizeCode(entry);
@@ -321,7 +309,7 @@ export default function BuddyScreen() {
               <>
                 <PressableScale
                   accessibilityRole="button"
-                  accessibilityLabel={copied === 'code' ? 'Invite code copied' : `Your invite code, ${invite.code.split('').join(' ')}. Copy`}
+                  accessibilityLabel={copied ? 'Invite code copied' : `Your invite code, ${invite.code.split('').join(' ')}. Copy`}
                   onPress={() => void copyCode()}
                   scaleTo={0.97}
                   style={[styles.codeBox, { backgroundColor: p.sunken, borderColor: p.rule }]}>
@@ -330,14 +318,9 @@ export default function BuddyScreen() {
                   </Txt>
                 </PressableScale>
                 <Txt variant="tiny" style={styles.center}>
-                  {copied === 'code' ? 'Copied' : `Tap to copy · ${expiresIn(invite.expiresAt, now)}`}
+                  {copied ? 'Copied' : `Tap to copy · ${expiresIn(invite.expiresAt, now)}`}
                 </Txt>
-                <Button
-                  label={copied === 'message' ? 'Copied to the clipboard' : 'Share invite'}
-                  icon={<ShareIcon color={p.onAccent} />}
-                  onPress={() => void share()}
-                  disabled={inviteBusy !== null}
-                />
+                <Button label="Share invite" icon={<ShareIcon color={p.onAccent} />} onPress={() => setSharing(true)} disabled={inviteBusy !== null} />
                 <Button label={inviteBusy === 'new' ? 'Making a new code…' : 'Make a new code'} kind="ghost" onPress={newCode} disabled={inviteBusy !== null} />
               </>
             ) : inviteError ? (
@@ -368,9 +351,41 @@ export default function BuddyScreen() {
           </Txt>
         </View>
       </ScrollView>
+
+      {invite && (
+        <ShareSheet
+          visible={sharing}
+          onClose={() => setSharing(false)}
+          title="Share invite"
+          fileName={`lotling-invite-${invite.code}.png`}
+          message={inviteMessage(invite.code)}
+          text={inviteMessage(invite.code)}
+          options={
+            <ShareSwitch
+              label="Show my grade and streak"
+              detail="This week’s discipline grade, disciplined days and challenges. Never any money."
+              value={showStats}
+              onChange={(stats) => setInviteShare({ stats })}
+            />
+          }>
+          {(width) => (
+            <InviteShareCard
+              look={ownCard.look}
+              level={ownCard.level}
+              card={ownCard}
+              code={formatCode(invite.code)}
+              validDays={Math.max(1, Math.ceil((invite.expiresAt - now) / DAY_MS))}
+              showStats={showStats}
+              width={width}
+            />
+          )}
+        </ShareSheet>
+      )}
     </View>
   );
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const styles = StyleSheet.create({
   screen: {

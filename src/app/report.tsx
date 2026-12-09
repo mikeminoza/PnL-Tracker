@@ -1,17 +1,31 @@
-import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Platform, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ShareIcon } from '@/components/icons';
 import { PeriodSheet, PeriodStepper } from '@/components/period-picker';
 import { ScreenHeader } from '@/components/screen-header';
+import { ReportShareCard } from '@/components/share-cards';
+import { ShareChips, ShareSheet, ShareSwitch } from '@/components/share-sheet';
 import { Button, Card, Glow, Pnl, Rule, Segmented, Txt } from '@/components/ui';
+import { useAvatar, useGame } from '@/lib/avatar';
 import { formatDay, isValidKey, monthOf, todayKey } from '@/lib/dates';
 import { formatPercent, formatPnl, formatR } from '@/lib/format';
 import { netPnl, type Group, type Trade } from '@/lib/pnl';
 import { buildReport, formatReportPeriod, reportPeriod, reportText, shiftReport, type Grade, type Report, type ReportKind } from '@/lib/report';
+import {
+  MAX_SHARE_HIGHLIGHTS,
+  MAX_SHARE_STATS,
+  SHARE_HIGHLIGHTS,
+  SHARE_STATS,
+  highlightShows,
+  setReportShare,
+  shown,
+  statShows,
+  toggleShown,
+  useSharePrefs,
+} from '@/lib/share-prefs';
 import { simulateRules } from '@/lib/simulate';
 import { useTrades, type Settings } from '@/lib/store';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
@@ -41,35 +55,16 @@ export default function ReportScreen() {
     reportPeriod(params.kind === 'month' ? 'month' : 'week', params.day && isValidKey(params.day) ? params.day : today),
   );
   const [picking, setPicking] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const look = useAvatar((s) => s.look);
+  const level = useGame().level.level;
+  const shareOptions = useSharePrefs((s) => s.report);
   const report = useMemo(() => buildReport(trades, period, journal, settings), [trades, period, journal, settings]);
   const firstDate = useMemo(() => trades.reduce((min, t) => (t.date < min ? t.date : min), today), [trades, today]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2500);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   const unit = period.kind;
   const isCurrent = period.start <= today && today <= period.end;
   const setKind = (kind: ReportKind) => setPeriod(reportPeriod(kind, isCurrent ? today : period.start));
-
-  const share = async () => {
-    const message = reportText(report);
-    const copy = async () => {
-      await Clipboard.setStringAsync(message);
-      setCopied(true);
-    };
-    // Most desktop browsers have no share sheet, so copy the text there instead.
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && !navigator.share) return copy();
-    try {
-      await Share.share({ message, title: 'Lotling report card' });
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') return;
-      await copy();
-    }
-  };
 
   const s = report.summary;
 
@@ -126,14 +121,54 @@ export default function ReportScreen() {
           </>
         )}
 
-        <Button
-          label={copied ? 'Copied to the clipboard' : 'Share report card'}
-          icon={<ShareIcon color={p.onAccent} />}
-          onPress={() => void share()}
-          style={styles.share}
-        />
+        <Button label="Share report card" icon={<ShareIcon color={p.onAccent} />} onPress={() => setSharing(true)} style={styles.share} />
       </ScrollView>
+
+      <ShareSheet
+        visible={sharing}
+        onClose={() => setSharing(false)}
+        title="Share report card"
+        fileName={`lotling-${period.kind}-${period.start}.png`}
+        text={reportText(report)}
+        options={s.trades > 0 ? <ShareChoices report={report} /> : undefined}>
+        {(width) => <ReportShareCard report={report} look={look} level={level} options={shareOptions} width={width} />}
+      </ShareSheet>
     </View>
+  );
+}
+
+/** What goes on the shared picture. Remembered on this phone for next time. */
+function ShareChoices({ report }: { report: Report }) {
+  const options = useSharePrefs((s) => s.report);
+  const statOk = statShows(options);
+  const stats = shown(options.stats, statOk, MAX_SHARE_STATS);
+  const highlightOk = highlightShows(report);
+  const highlights = shown(options.highlights, highlightOk, MAX_SHARE_HIGHLIGHTS);
+  return (
+    <>
+      <ShareSwitch
+        label="Show dollar amounts"
+        detail={options.amounts ? 'Net P&L and amounts on the picture.' : 'Win rate, R and counts only. No dollar figures.'}
+        value={options.amounts}
+        onChange={(amounts) => setReportShare({ amounts })}
+      />
+      <ShareChips
+        label="Numbers"
+        hint={`Up to ${MAX_SHARE_STATS}`}
+        options={SHARE_STATS.map((o) => ({ key: o.key, label: o.label, disabled: !statOk(o.key) || stats.length >= MAX_SHARE_STATS }))}
+        selected={stats}
+        onToggle={(key) => setReportShare({ stats: toggleShown(options.stats, key, statOk, MAX_SHARE_STATS) })}
+      />
+      <ShareChips
+        label="Highlights"
+        hint={`Up to ${MAX_SHARE_HIGHLIGHTS}`}
+        options={SHARE_HIGHLIGHTS.map((o) => ({ key: o.key, label: o.label, disabled: !highlightOk(o.key) || highlights.length >= MAX_SHARE_HIGHLIGHTS }))}
+        selected={highlights}
+        onToggle={(key) => setReportShare({ highlights: toggleShown(options.highlights, key, highlightOk, MAX_SHARE_HIGHLIGHTS) })}
+      />
+      <ShareSwitch label="Day-by-day chart" value={options.chart} onChange={(chart) => setReportShare({ chart })} />
+      {report.grade && <ShareSwitch label="Discipline grade" value={options.grade} onChange={(grade) => setReportShare({ grade })} />}
+    </>
   );
 }
 
