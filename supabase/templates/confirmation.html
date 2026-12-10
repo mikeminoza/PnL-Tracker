@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="x-apple-disable-message-reformatting">
+  <meta name="color-scheme" content="dark">
+  <meta name="supported-color-schemes" content="dark">
+  <title>Confirm your email for Lotling</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body style="margin:0;padding:0;background-color:#0B0B0C;-webkit-text-size-adjust:100%;">
+  <!-- Shown as the preview line in the inbox, hidden in the email itself. -->
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#0B0B0C;">One tap and your Lotling account is ready.&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0B0B0C" style="background-color:#0B0B0C;">
+    <tr>
+      <td align="center" style="padding:24px 12px 40px;">
+        <!--[if mso]><table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px;">
+          <tr>
+            <td style="padding:4px 8px 20px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" style="padding-right:10px;"><img src="{{ .SiteURL }}/email/mark.png" width="30" height="36" alt="" style="display:block;border:0;"></td>
+                  <td valign="middle" style="font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:20px;font-weight:700;letter-spacing:-0.3px;color:#F4F4F5;">Lotling</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td bgcolor="#151517" style="background-color:#151517;border:1px solid #242428;border-radius:24px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" style="padding:28px 28px 0;">
+                    <img src="{{ .SiteURL }}/email/mascot-wave.png" width="150" height="213" alt="" style="display:block;margin:0 auto;border:0;">
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:20px 28px 32px;">
+                    <h1 style="margin:0;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:26px;line-height:32px;font-weight:600;letter-spacing:-0.5px;color:#F4F4F5;">Confirm your email</h1>
+                    <p style="margin:12px 0 0;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:15px;line-height:23px;color:#C9C9D1;">Welcome to Lotling! Confirm <strong style="color:#F4F4F5;font-weight:600;">{{ .Email }}</strong> and your account is ready to log trades, grade your discipline and grow your mascot.</p>
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:28px auto 0;">
+                  <tr>
+                    <td align="center" bgcolor="#1FB26F" style="border-radius:999px;">
+                      <a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:15px 30px;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:16px;font-weight:600;line-height:20px;color:#FFFFFF;text-decoration:none;border-radius:999px;">Confirm my email</a>
+                    </td>
+                  </tr>
+                </table>
+                    <p style="margin:24px 0 0;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:13px;line-height:20px;color:#8D8D94;">Didn’t sign up for Lotling? You can ignore this email. The account can’t be used until it’s confirmed.</p>
+                  </td>
+                </tr>
+                <tr>
+                <td style="padding:0 28px 28px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                    <tr><td style="border-top:1px solid #242428;font-size:0;line-height:0;height:1px;">&nbsp;</td></tr>
+                  </table>
+                  <p style="margin:20px 0 6px;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:12px;line-height:18px;color:#8D8D94;">Button not working? Copy this link into your browser:</p>
+                  <p style="margin:0;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:12px;line-height:18px;word-break:break-all;"><a href="{{ .ConfirmationURL }}" target="_blank" style="color:#2FD27F;text-decoration:underline;">{{ .ConfirmationURL }}</a></p>
+                </td>
+              </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:24px 16px 0;font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;font-size:12px;line-height:18px;color:#5E5E66;">
+              <span style="color:#8D8D94;font-weight:600;">Lotling</span> &middot; Log every trade. See what you really made.<br>
+              You got this email because this address was used to sign up for Lotling.
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

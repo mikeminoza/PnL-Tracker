@@ -345,6 +345,17 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
 6. Supabase's built-in email sender only sends a few emails per hour, and only to members of your Supabase
    organization. Add your own SMTP provider under **Authentication > Emails > SMTP Settings** before real users need
    confirmation and reset emails.
+7. Give the emails the app's look: under **Authentication > Emails > Templates**, paste each file from
+   `supabase/templates/` into its template, with these subjects:
+
+   | Template | File | Subject |
+   | --- | --- | --- |
+   | Confirm sign up | `confirmation.html` | Confirm your email for Lotling |
+   | Reset password | `recovery.html` | Reset your Lotling password |
+   | Password changed (a security notification; turn it on there) | `password-changed.html` | Your Lotling password was changed |
+
+   The mascot and logo in them load from `<Site URL>/email/` (the PNGs in `public/email/`), so they show once the
+   Site URL is the deployed website. With `http://localhost:8081` the emails still work, without the pictures.
 
 ### Google sign-in
 
@@ -581,7 +592,8 @@ src/
     publisher.ts             sends it to the widget whenever trades, the journal, limits or the lock change
 supabase/migrations/         database schema and security rules, run in order
 scripts/build-ea.mjs         npm run ea:build: compiles the MT5 EA into public/
-public/                      files served from the website's root (LotlingSync.ex5)
+public/                      files served from the website's root (LotlingSync.ex5, the emails' pictures)
+supabase/templates/          the auth emails, to paste into Supabase (see Set up Supabase)
 ```
 
 ## Ideas for later
