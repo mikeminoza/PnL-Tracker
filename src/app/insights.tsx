@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { InsightRow } from '@/components/insight-card';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { Button, Card, Glow, Segmented, Txt } from '@/components/ui';
 import { monthOf, todayKey } from '@/lib/dates';
 import { MIN_GROUP, MIN_TRADES, findInsights, type Insight } from '@/lib/insights';
@@ -32,6 +32,7 @@ const SPAN_WORDS: Record<Span, string> = { '30D': 'the last 30 days', '90D': 'th
 export default function InsightsScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const trades = useTrades((s) => s.trades);
   const [span, setSpan] = useState<Span>('90D');
   const today = todayKey();
@@ -41,7 +42,7 @@ export default function InsightsScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
       <Glow />
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl }]}>
         <ScreenHeader title="Insights" onClose={close} />
         <Segmented options={SPANS} value={span} onChange={setSpan} />
 

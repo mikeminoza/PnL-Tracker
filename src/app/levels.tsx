@@ -5,7 +5,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 
 import { BadgeIcon, badgeColor } from '@/components/badge-icons';
 import { MascotAvatar, tierFor, type Tier } from '@/components/mascot';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { Card, Glow, Rule, Txt } from '@/components/ui';
 import { useAvatar, useGame, useMood } from '@/lib/avatar';
 import { useAfterTransition, useStagger } from '@/lib/defer';
@@ -50,6 +50,7 @@ const fmt = (n: number) => n.toLocaleString('en-US');
 export default function LevelsScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const game = useGame();
   const mood = useMood();
   const look = useAvatar((s) => s.look);
@@ -63,7 +64,7 @@ export default function LevelsScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
       <Glow />
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl }]}>
         <ScreenHeader title="Levels & ranks" onClose={close} />
 
         <Card glass style={styles.summary}>

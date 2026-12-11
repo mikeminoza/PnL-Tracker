@@ -7,7 +7,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { BadgeIcon, badgeColor } from '@/components/badge-icons';
 import { Input } from '@/components/form';
 import { Mascot, MascotAvatar, poseFor, tierFor } from '@/components/mascot';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { Card, Glow, Txt } from '@/components/ui';
 import { setLook, useAvatar, useGame, useMood } from '@/lib/avatar';
 import { formatSpan } from '@/lib/dates';
@@ -59,6 +59,7 @@ const MOODS: { mood: Mood; label: string }[] = [
 export default function ProgressScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const game = useGame();
   const mood = useMood();
   const look = useAvatar((s) => s.look);
@@ -77,7 +78,7 @@ export default function ProgressScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
       <Glow />
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl }]}>
         <ScreenHeader title="Your progress" onClose={close} />
 
         <Card glass style={styles.hero}>

@@ -1,9 +1,19 @@
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Space, usePalette } from '@/lib/theme';
 
 import { ChevronIcon, CloseIcon } from './icons';
 import { IconButton, Txt } from './ui';
+
+/**
+ * Top padding for a screen shown as a modal. On iOS the sheet already starts below the status bar,
+ * so adding the safe area's top would leave a gap; elsewhere the screen covers the status bar.
+ */
+export function useSheetTop(space: number = Space.lg): number {
+  const insets = useSafeAreaInsets();
+  return Platform.OS === 'ios' ? space : insets.top + space;
+}
 
 /** Title row for full-screen forms, with a round back or close button like the reference header. */
 export function ScreenHeader({
