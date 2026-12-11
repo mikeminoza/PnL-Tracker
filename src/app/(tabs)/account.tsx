@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { router, useScrollToTop } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, StyleSheet, Switch, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Credit } from '@/components/credit';
@@ -8,6 +8,7 @@ import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { LevelHeader } from '@/components/game-cards';
 import { Button, Card, Glow, Rule, Txt } from '@/components/ui';
 import { deleteAccount, signOut, useAuth } from '@/lib/auth';
+import { useAvatar } from '@/lib/avatar';
 import { friendlyError } from '@/lib/errors';
 import { parseNumber } from '@/lib/format';
 import { biometricSupport, setLockEnabled, useLock, type BiometricSupport } from '@/lib/lock';
@@ -17,6 +18,9 @@ import { Space, usePalette } from '@/lib/theme';
 
 export default function AccountScreen() {
   const insets = useSafeAreaInsets();
+  // Tapping this tab again while it's open scrolls back to the top.
+  const scroller = useRef<ScrollViewInstance>(null);
+  useScrollToTop(scroller);
   const user = useAuth((s) => s.session?.user);
   const tradeCount = useTrades((s) => s.trades.length);
   const pending = useTrades((s) => s.outbox.length);
@@ -56,8 +60,11 @@ export default function AccountScreen() {
 
   return (
     <ScrollView
+      ref={scroller}
       style={styles.screen}
       keyboardShouldPersistTaps="handled"
+      // On iOS the content makes room for the keyboard, so the field being typed in stays in view.
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + Space.md, paddingBottom: Space.lg }}>
       <Glow />
       <Txt variant="h1" accessibilityRole="header" style={styles.gutter}>
@@ -132,7 +139,11 @@ export default function AccountScreen() {
               title: `Delete all ${tradeCount} trades?`,
               message: 'Your account, journal and limits stay, but every trade is removed for good.',
               confirmLabel: 'Delete all trades',
-              onConfirm: deleteAll,
+              onConfirm: () => {
+                deleteAll();
+                // Level-ups count again from here, so levels earned back (or past the sample's) are celebrated.
+                useAvatar.setState({ seenLevel: null, seenBadges: null });
+              },
             })
           }
         />

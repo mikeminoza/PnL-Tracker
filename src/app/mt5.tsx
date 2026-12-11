@@ -5,7 +5,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, Share, StyleSheet, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field, Input, Notice, confirmAction } from '@/components/form';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { Button, PressableScale, Rule, Txt } from '@/components/ui';
 import { isValidCode, normalizeCode } from '@/lib/buddy';
 import { friendlyError } from '@/lib/errors';
@@ -40,6 +40,7 @@ function downloadFromSite(url: string) {
 export default function Mt5Screen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const downloadUrl = eaDownloadUrl();
   const [keys, setKeys] = useState<SyncKey[] | null>(null);
   const [keysError, setKeysError] = useState<string | null>(null);
@@ -52,6 +53,8 @@ export default function Mt5Screen() {
   const [busy, setBusy] = useState<'create' | 'download' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Each message shows next to the button that caused it, not at the top of a long page.
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const reloads = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   // State only changes once the server answers, so the first load can start straight from an effect.
@@ -70,8 +73,8 @@ export default function Mt5Screen() {
 
   useEffect(() => {
     loadKeys();
-    const pending = reloads.current;
-    return () => pending.forEach(clearTimeout);
+    // Read when leaving, not now: connecting replaces the list with new timers.
+    return () => reloads.current.forEach(clearTimeout);
   }, [loadKeys]);
 
   const code = normalizeCode(entry);
@@ -100,7 +103,7 @@ export default function Mt5Screen() {
       await Share.share({ message: url, title: 'Lotling EA for MetaTrader 5' });
     } catch {
       await Clipboard.setStringAsync(url);
-      setNotice('Link copied.');
+      setLinkNotice('Link copied.');
     }
   };
 
@@ -146,7 +149,7 @@ export default function Mt5Screen() {
           await revokeSyncKey(key.id);
           loadKeys();
         } catch (e) {
-          setError(`Couldn’t disconnect it. ${friendlyError(e)}`);
+          setKeysError(`Couldn’t disconnect it. ${friendlyError(e)}`);
         }
       },
     });
@@ -155,7 +158,9 @@ export default function Mt5Screen() {
     <ScrollView
       style={{ backgroundColor: p.paper }}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
+      // On iOS the content makes room for the keyboard, so the field being typed in stays in view.
+      automaticallyAdjustKeyboardInsets
+      contentContainerStyle={[styles.content, { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl }]}>
       <ScreenHeader title="Connect MetaTrader 5" onClose={close} />
       <Txt variant="body" color={p.muted}>
         A small Expert Advisor (EA) in MT5 sends every position you close to your journal, with MT5’s own profit, commission and
@@ -171,9 +176,6 @@ export default function Mt5Screen() {
         </Txt>
       </View>
 
-      <Notice message={error} />
-      <Notice message={notice} tone="info" />
-
       <Step n={1} title="Download the EA">
         {downloadUrl && Platform.OS === 'web' ? (
           <>
@@ -185,6 +187,7 @@ export default function Mt5Screen() {
             <Txt variant="small">Open this address on the computer that runs MT5 to download {EA_BINARY_NAME}:</Txt>
             <CopyBox value={downloadUrl} label="download address" />
             <Button label="Share the link" kind="secondary" onPress={() => void shareLink(downloadUrl)} />
+            <Notice message={linkNotice} tone="info" />
           </>
         ) : (
           <Txt variant="small">
@@ -320,6 +323,8 @@ export default function Mt5Screen() {
               : `Rather read the code? ${EA_FILE_NAME} is the EA’s source. Compile it in MetaEditor (F4, then F7).`}
           </Txt>
           <Button label={busy === 'download' ? 'Preparing…' : 'Download the source'} kind="secondary" onPress={downloadSource} disabled={busy !== null} />
+          <Notice message={error} />
+          <Notice message={notice} tone="info" />
         </View>
       ) : null}
 

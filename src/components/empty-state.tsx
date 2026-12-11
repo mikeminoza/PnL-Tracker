@@ -57,7 +57,15 @@ function EmptyState({ title, body }: { title: string; body: string }) {
       </Txt>
       <Button label="Log a trade" onPress={() => router.push('/trade')} style={styles.cta} />
       <Button label="Import from a CSV file" kind="secondary" onPress={() => router.push('/import')} style={styles.cta} />
-      <Button label="Try it with sample trades" kind="ghost" onPress={loadSample} />
+      <Button
+        label="Try it with sample trades"
+        kind="ghost"
+        onPress={() => {
+          loadSample();
+          // Level-ups count from the sample's level, so its levels and badges aren't celebrated.
+          useAvatar.setState({ seenLevel: null, seenBadges: null });
+        }}
+      />
       <Txt variant="tiny" style={styles.hint}>
         Sample trades are saved to your account. You can delete them all from the Account tab.
       </Txt>

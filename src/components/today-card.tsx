@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
 
-import { todayKey } from '@/lib/dates';
+
 import { formatMoney } from '@/lib/format';
 import { TILT_LOSSES, dayNet, lossStreakOn } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
+import { useToday } from '@/lib/today';
 import { Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
 import { WarningIcon } from './icons';
@@ -24,7 +25,7 @@ export function TodayCard() {
   const { dailyGoal, dailyLossLimit } = useTrades((s) => s.settings);
   const [width, setWidth] = useState(0);
 
-  const today = todayKey();
+  const today = useToday();
   const net = dayNet(trades, today);
   const count = trades.filter((t) => t.date === today).length;
   const hasLimits = dailyGoal !== null || dailyLossLimit !== null;

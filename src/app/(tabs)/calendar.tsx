@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { router, useScrollToTop } from 'expo-router';
+import { useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NoTrades } from '@/components/empty-state';
@@ -42,6 +42,9 @@ export default function CalendarScreen() {
   const isDark = useIsDark();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  // Tapping this tab again while it's open scrolls back to the top.
+  const scroller = useRef<ScrollViewInstance>(null);
+  useScrollToTop(scroller);
   const trades = useTrades((s) => s.trades);
   const journal = useTrades((s) => s.journal);
   const refresh = useTradeRefresh();
@@ -98,7 +101,15 @@ export default function CalendarScreen() {
   }
 
   return (
-    <ScrollView style={styles.screen} refreshControl={refresh} contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
+    // Taps go through with the keyboard up, so the first tap on "Save notes" saves rather than only closing it.
+    <ScrollView
+      ref={scroller}
+      style={styles.screen}
+      refreshControl={refresh}
+      keyboardShouldPersistTaps="handled"
+      // On iOS the content makes room for the keyboard, so the field being typed in stays in view.
+      automaticallyAdjustKeyboardInsets
+      contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
       <Glow />
       <View style={styles.gutter}>
         <View style={styles.monthHead}>
@@ -115,7 +126,8 @@ export default function CalendarScreen() {
           </PressableScale>
           <View style={styles.monthNav}>
             <NavButton direction="left" label="Previous month" onPress={() => goToMonth(shiftMonth(cursor, -1))} />
-            <NavButton direction="right" label="Next month" onPress={() => goToMonth(shiftMonth(cursor, 1))} />
+            {/* Nothing has happened in later months yet. */}
+            <NavButton direction="right" label="Next month" disabled={onThisMonth} onPress={() => goToMonth(shiftMonth(cursor, 1))} />
           </View>
         </View>
         <View style={styles.monthSummary}>
@@ -348,11 +360,11 @@ function WeekTotals({ weeks, totals }: { weeks: (DateKey | null)[][]; totals: Ma
   );
 }
 
-function NavButton({ direction, label, onPress }: { direction: 'left' | 'right'; label: string; onPress: () => void }) {
+function NavButton({ direction, label, onPress, disabled = false }: { direction: 'left' | 'right'; label: string; onPress: () => void; disabled?: boolean }) {
   const p = usePalette();
   return (
-    <IconButton onPress={onPress} label={label} size={38}>
-      <ChevronIcon color={p.ink} direction={direction} />
+    <IconButton onPress={onPress} label={label} size={38} disabled={disabled}>
+      <ChevronIcon color={disabled ? p.dim : p.ink} direction={direction} />
     </IconButton>
   );
 }

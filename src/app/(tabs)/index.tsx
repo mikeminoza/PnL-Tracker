@@ -1,6 +1,6 @@
-import { router, type Href } from 'expo-router';
-import { useMemo, useState, type ComponentType } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { router, useScrollToTop, type Href } from 'expo-router';
+import { useMemo, useRef, useState, type ComponentType } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Breakdown } from '@/components/breakdown';
@@ -19,6 +19,7 @@ import { formatDay, formatSpan, monthFirst, monthOf, shiftMonth, todayKey, type 
 import { formatMoney, formatPercent, formatPnl, formatR } from '@/lib/format';
 import { RANGES, describeRange, equityCurve, filterByRange, sortTrades, summarize, type RangeKey } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
+import { useToday } from '@/lib/today';
 import { Font, Size, Space, usePalette } from '@/lib/theme';
 
 const ACTIONS: { label: string; href: Href; Icon: ComponentType<{ color: string; size?: number }> }[] = [
@@ -40,12 +41,17 @@ export default function OverviewScreen() {
   const { width } = useWindowDimensions();
   const trades = useTrades((s) => s.trades);
   const refresh = useTradeRefresh();
+  // Tapping this tab again while it's open scrolls back to the top.
+  const scroller = useRef<ScrollViewInstance>(null);
+  useScrollToTop(scroller);
   const [range, setRange] = useState<RangeKey>('30D');
   // The month (or that month's year) that the Month and Year ranges show.
   const [at, setAt] = useState<MonthCursor>(() => monthOf(todayKey()));
   const [picking, setPicking] = useState(false);
 
-  const inRange = useMemo(() => filterByRange(trades, range, at), [trades, range, at]);
+  // Moves on at midnight, so the 7- and 30-day windows don't stay a day behind when the app is left open.
+  const today = useToday();
+  const inRange = useMemo(() => filterByRange(trades, range, at, today), [trades, range, at, today]);
   const summary = useMemo(() => summarize(inRange), [inRange]);
   const curve = useMemo(() => equityCurve(inRange), [inRange]);
   const recent = useMemo(() => sortTrades(trades).slice(0, 5), [trades]);
@@ -127,7 +133,7 @@ export default function OverviewScreen() {
   };
 
   return (
-    <ScrollView style={styles.screen} refreshControl={refresh} contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
+    <ScrollView ref={scroller} style={styles.screen} refreshControl={refresh} contentContainerStyle={{ paddingTop: insets.top + Space.md, paddingBottom: Space.xxl }}>
       <Glow />
       <View style={styles.gutter}>
         <LevelHeader />

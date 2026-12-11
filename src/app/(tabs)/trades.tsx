@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { router, useScrollToTop } from 'expo-router';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -25,6 +25,10 @@ export default function TradesScreen() {
   const insets = useSafeAreaInsets();
   const trades = useTrades((s) => s.trades);
   const refresh = useTradeRefresh();
+  // Tapping this tab again while it's open scrolls back to the top.
+  const list = useRef<SectionList<Trade, Section>>(null);
+  const toTop = useRef({ scrollTo: (to: { y?: number; animated?: boolean }) => list.current?.getScrollResponder()?.scrollTo(to) });
+  useScrollToTop(toTop);
   const [query, setQuery] = useState('');
   // The box shows each key at once; the list follows when it can, so typing never waits on filtering.
   const shownQuery = useDeferredValue(query);
@@ -122,7 +126,10 @@ export default function TradesScreen() {
       />
 
       <SectionList
+        ref={list}
         sections={sections}
+        // The first tap on a trade opens it, even with the search keyboard up.
+        keyboardShouldPersistTaps="handled"
         keyExtractor={(t) => t.id}
         stickySectionHeadersEnabled
         // Render about a screenful up front and keep a few screens around, rather than the default ten either way.

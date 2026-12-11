@@ -94,6 +94,8 @@ const styles = StyleSheet.create({
   symbol: {
     fontFamily: Font.bodySemi,
     letterSpacing: 0.2,
+    // A long symbol is cut short rather than pushing the side and the P&L over.
+    flexShrink: 1,
   },
   pill: {
     fontFamily: Font.bodyMedium,
@@ -106,5 +108,6 @@ const styles = StyleSheet.create({
   figures: {
     alignItems: 'flex-end',
     gap: 2,
+    flexShrink: 0,
   },
 });
