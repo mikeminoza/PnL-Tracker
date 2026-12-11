@@ -95,6 +95,14 @@
           "faceIDPermission": "Lotling uses Face ID to unlock your trades."
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Lotling uses your photos only when you pick a profile picture.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       "expo-notifications",
       "expo-sharing",
       [

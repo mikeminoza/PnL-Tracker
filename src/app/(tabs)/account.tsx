@@ -1,4 +1,4 @@
-import { router, useScrollToTop } from 'expo-router';
+import { router, useIsFocused, useScrollToTop } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Switch, View, type ScrollViewInstance } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Credit } from '@/components/credit';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { LevelHeader } from '@/components/game-cards';
+import { ProfilePicture, useProfile } from '@/components/profile-picture';
 import { Button, Card, Glow, Rule, Segmented, Txt } from '@/components/ui';
 import { deleteAccount, signOut, useAuth } from '@/lib/auth';
 import { useAvatar } from '@/lib/avatar';
@@ -24,6 +25,8 @@ export default function AccountScreen() {
   const scroller = useRef<ScrollViewInstance>(null);
   useScrollToTop(scroller);
   const user = useAuth((s) => s.session?.user);
+  const profile = useProfile();
+  const focused = useIsFocused();
   const tradeCount = useTrades((s) => s.trades.length);
   const pending = useTrades((s) => s.outbox.length);
   const deleteAll = useTrades((s) => s.deleteAll);
@@ -74,7 +77,18 @@ export default function AccountScreen() {
       </Txt>
 
       <Card style={styles.block}>
-        <Row label="Signed in as" value={user?.email ?? 'Unknown'} />
+        <View style={styles.profile}>
+          <ProfilePicture size={60} animate={focused} />
+          <View style={styles.flex}>
+            <Txt variant="bodyStrong" numberOfLines={1}>
+              {profile.name}
+            </Txt>
+            <Txt variant="small" numberOfLines={1}>
+              {user?.email ?? 'Unknown'}
+            </Txt>
+          </View>
+        </View>
+        <Button label="Edit profile" kind="secondary" onPress={() => router.push('/profile')} style={styles.editProfile} />
         <Rule style={styles.rule} />
         <Row label="Signs in with" value={provider} />
         <Rule style={styles.rule} />
@@ -371,6 +385,18 @@ const styles = StyleSheet.create({
   },
   rule: {
     marginLeft: Space.gutter,
+  },
+  profile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space.md,
+    paddingHorizontal: Space.gutter,
+    paddingTop: Space.lg,
+  },
+  editProfile: {
+    marginHorizontal: Space.gutter,
+    marginTop: Space.md,
+    marginBottom: Space.lg,
   },
   actions: {
     gap: Space.md,

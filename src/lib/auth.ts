@@ -5,6 +5,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 
+import { removeAllPhotos } from './profile';
 import { NOT_SIGNED_IN, useTrades } from './store';
 import { sessionStorageKey, supabase } from './supabase';
 
@@ -205,6 +206,9 @@ export async function signOut() {
 
 /** Deletes the account and all its trades on the server, then signs out on this device. */
 export async function deleteAccount() {
+  // Files aren't rows the account's deletion reaches, so the profile photo goes first.
+  const userId = useAuth.getState().session?.user.id;
+  if (userId) await removeAllPhotos(userId);
   const { error } = await supabase.rpc('delete_my_account');
   if (error) throw error;
   await supabase.auth.signOut({ scope: 'local' });

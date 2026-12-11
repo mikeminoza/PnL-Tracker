@@ -262,6 +262,22 @@ nearest costume (a space suit becomes the astronaut, armor the knight, and so on
 badges have been celebrated is remembered per device; the first check on a device records where you are without a
 celebration.
 
+## Profile
+
+**Account › Edit profile** sets the name you go by and an optional photo. Without a name of your own, the app shows the
+name from Google, or the part of your email before the @. Without a photo, or while it can't load, your avatar shows
+in its place.
+
+- The name and the photo's file name are saved in the account's user metadata (`user_metadata.pnl_profile`), like the
+  avatar's look, so they follow you to every device.
+- A photo is cropped square around the middle and shrunk to 512 × 512 on the phone, then uploaded as a JPEG to the
+  `profile-photos` storage bucket at `<user id>/<random id>.jpg`. Changing or removing it deletes the old file, and
+  deleting the account deletes your photos first.
+- The bucket is public so the app can show a photo from its address alone. Addresses have a random part and are only
+  shown to their owner, and only the owner can add or remove files in their folder.
+- Needs `20261211000000_profile_photos.sql` (below) for photos, and a new build of the app: the photo picker
+  (`expo-image-picker`) and resizer (`expo-image-manipulator`) are native modules.
+
 ## Accountability buddies
 
 Pair up with a friend under **Account › Accountability buddies** and keep each other disciplined, without showing each
@@ -337,6 +353,7 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
       [MetaTrader 5](#metatrader-5)
    6. `20261210000000_trader_time_zone.sql`: dates MT5 trades by the trader's own day instead of the broker
       server's. The app saves the phone's time zone on the account; the EA (2.10 and later) sends close times in UTC
+   7. `20261211000000_profile_photos.sql`: the storage bucket for profile photos. See [Profile](#profile)
 3. Copy `.env.example` to `.env.local` and fill in the project URL and **publishable key** from **Connect**. Never
    put the secret key in the app.
 4. Under **Authentication > URL Configuration**:
