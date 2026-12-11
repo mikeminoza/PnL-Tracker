@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import { FullWindowOverlay } from 'react-native-screens';
 
 import { authenticate, biometricSupport, useLock } from '@/lib/lock';
 import { Font, Space, usePalette } from '@/lib/theme';
@@ -7,7 +8,11 @@ import { Font, Space, usePalette } from '@/lib/theme';
 import { HelmetMark } from './brand-mark';
 import { Button, Txt } from './ui';
 
-/** Covers the whole app until the person unlocks with Face ID, fingerprint or the phone's passcode. */
+/**
+ * Covers the whole app until the person unlocks with Face ID, fingerprint or the phone's passcode. On iOS the
+ * trade, report and other screens open as native modals above the app's own views, so the lock draws in a
+ * window of its own above all of them. The app's pop-ups hide while it's locked (see useLock in each).
+ */
 export function LockScreen() {
   const p = usePalette();
   const [label, setLabel] = useState('Face ID');
@@ -42,7 +47,7 @@ export function LockScreen() {
     };
   }, []);
 
-  return (
+  const screen = (
     <View style={[StyleSheet.absoluteFill, styles.wrap, { backgroundColor: p.paper }]} accessibilityViewIsModal>
       {/* Decorative: hidden from screen readers on every platform. */}
       <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.mark}>
@@ -60,6 +65,7 @@ export function LockScreen() {
       <Button label={`Unlock with ${label}`} onPress={unlock} style={styles.button} />
     </View>
   );
+  return Platform.OS === 'ios' ? <FullWindowOverlay>{screen}</FullWindowOverlay> : screen;
 }
 
 const styles = StyleSheet.create({

@@ -4,6 +4,7 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
 
+import { useLock } from '@/lib/lock';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
 import { TrashIcon, WarningIcon } from './icons';
@@ -74,6 +75,8 @@ export function ConfirmHost() {
   const request = useConfirm((s) => s.request);
   const visible = useConfirm((s) => s.visible);
   const busy = useConfirm((s) => s.busy);
+  // Pop-ups draw above the lock screen, so they hide while the app is locked and come back once it's unlocked.
+  const locked = useLock((s) => s.locked);
 
   const shown = useSharedValue(0);
   useEffect(() => {
@@ -96,7 +99,7 @@ export function ConfirmHost() {
   const iconColor = request.icon === 'warning' ? '#F5B54A' : p.loss;
 
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={closeConfirm}>
+    <Modal visible={!locked} transparent animationType="none" statusBarTranslucent onRequestClose={closeConfirm}>
       <View
         style={[
           styles.root,

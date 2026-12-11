@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useLock } from '@/lib/lock';
 import { shareViewAsImage } from '@/lib/share-image';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
@@ -42,6 +43,8 @@ export function ShareSheet({
 }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  // Pop-ups draw above the lock screen, so they hide while the app is locked and come back once it's unlocked.
+  const locked = useLock((s) => s.locked);
   const { width } = useWindowDimensions();
   const card = useRef<ViewInstance>(null);
   const [busy, setBusy] = useState(false);
@@ -83,7 +86,7 @@ export function ShareSheet({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={visible && !locked} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
         <View accessibilityViewIsModal aria-modal style={[styles.sheet, { backgroundColor: p.paper, marginTop: insets.top + Space.md, borderColor: 'rgba(255,255,255,0.08)' }]}>

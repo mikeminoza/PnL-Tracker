@@ -71,10 +71,27 @@ export async function setLockEnabled(enabled: boolean, label: string): Promise<b
   return true;
 }
 
+let backgroundedAt: number | null = null;
+
+/**
+ * Whether the app is locked, or will lock as it comes to the front. A link that opens a backgrounded
+ * app arrives before the app is active, so before it locks again.
+ */
+export function lockedOrLocking(): boolean {
+  const { enabled, locked } = useLock.getState();
+  return enabled && (locked || (backgroundedAt !== null && Date.now() - backgroundedAt > RELOCK_AFTER_MS));
+}
+
+/**
+ * A link that opened the app while it was locked: its screen would show above the lock (a modal
+ * presented after the lock is drawn covers it on iOS), so it waits here and opens once unlocked.
+ */
+export const useHeldLink = create<{ href: string | null }>(() => ({ href: null }));
+
 /** Locks again when the app comes back after RELOCK_AFTER_MS in the background. */
 export function startLockWatcher(): () => void {
   if (Platform.OS === 'web') return () => {};
-  let backgroundedAt: number | null = null;
+  backgroundedAt = null;
   const sub = AppState.addEventListener('change', (state) => {
     // Only 'background' counts: the Face ID prompt itself briefly makes the app 'inactive'.
     if (state === 'background') backgroundedAt = Date.now();

@@ -1,6 +1,6 @@
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from '@expo-google-fonts/inter';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, usePathname } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, usePathname, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -15,7 +15,8 @@ import { startAuthListener, useAuth } from '@/lib/auth';
 import { syncAvatar, useAvatar } from '@/lib/avatar';
 import { useBuddyPublisher } from '@/lib/buddy';
 import { useIncomingFile } from '@/lib/incoming-file';
-import { startLockWatcher, useLock } from '@/lib/lock';
+import { takeIncomingInvite, useIncomingInvite } from '@/lib/incoming-invite';
+import { startLockWatcher, useHeldLink, useLock } from '@/lib/lock';
 import { configureNotifications } from '@/lib/notify';
 import { useTrades } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -104,12 +105,14 @@ export default function RootLayout() {
             </>
           ) : null}
           {/* The lock only guards a signed-in app; the sign-in screen has nothing private on it. */}
-          {locked && session ? <LockScreen /> : null}
+          {locked && session ? <LockCover /> : null}
           {/* Signed in, it waits for the lock screen and the opening animation; signed out, it shows straight away. */}
           <OfflineHost hold={!!session && (locked || introPlaying)} />
           <ConfirmHost />
           <BuddyPublisher />
           <OpenedFile />
+          <OpenedInvite />
+          <HeldLink />
         </>
       ) : (
         <SetupNeeded />
@@ -128,15 +131,56 @@ function BuddyPublisher() {
 }
 
 /**
+ * A buddy invite link opened while signed out (see src/lib/incoming-invite.ts) opens the buddy screen
+ * with its code once someone is signed in. Signed in already, the link went there itself.
+ */
+function OpenedInvite() {
+  const waiting = useIncomingInvite((s) => s.code !== null);
+  const signedIn = useAuth((s) => !!s.session);
+  const locked = useLock((s) => s.locked);
+  const pathname = usePathname();
+  useEffect(() => {
+    if (!waiting || !signedIn || locked) return;
+    const code = takeIncomingInvite();
+    if (code && pathname !== '/buddy') router.push({ pathname: '/buddy', params: { code } });
+  }, [waiting, signedIn, locked, pathname]);
+  return null;
+}
+
+/** A link that arrived while the app was locked (see +native-intent.tsx) opens once it's unlocked. */
+function HeldLink() {
+  const href = useHeldLink((s) => s.href);
+  const signedIn = useAuth((s) => !!s.session);
+  const locked = useLock((s) => s.locked);
+  useEffect(() => {
+    if (!href || !signedIn || locked) return;
+    useHeldLink.setState({ href: null });
+    router.push(href as Href);
+  }, [href, signedIn, locked]);
+  return null;
+}
+
+/**
+ * The lock, drawn again whenever the screen under it changes: on iOS a modal presented after the lock
+ * would otherwise cover it. Links wait until unlocking (HeldLink), but this also covers anything else.
+ */
+function LockCover() {
+  const pathname = usePathname();
+  return <LockScreen key={pathname} />;
+}
+
+/**
  * A file opened with Lotling from another app (see src/lib/incoming-file.ts) opens the import screen,
  * straight away when signed in, or right after signing in. The import screen takes the file itself.
  */
 function OpenedFile() {
   const waiting = useIncomingFile((s) => s.uri !== null);
   const signedIn = useAuth((s) => !!s.session);
+  // Not over the lock: the import screen shows the file's trades.
+  const locked = useLock((s) => s.locked);
   const pathname = usePathname();
   useEffect(() => {
-    if (waiting && signedIn && pathname !== '/import') router.push('/import');
-  }, [waiting, signedIn, pathname]);
+    if (waiting && signedIn && !locked && pathname !== '/import') router.push('/import');
+  }, [waiting, signedIn, locked, pathname]);
   return null;
 }

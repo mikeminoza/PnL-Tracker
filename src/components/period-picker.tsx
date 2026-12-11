@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { formatShortMonth, monthOf, todayKey } from '@/lib/dates';
 import { formatCompactPnl, formatPnl, signTone } from '@/lib/format';
+import { useLock } from '@/lib/lock';
 import { netPnl, type Trade } from '@/lib/pnl';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
@@ -128,6 +129,8 @@ export function PeriodSheet({
 }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  // Pop-ups draw above the lock screen, so they hide while the app is locked and come back once it's unlocked.
+  const locked = useLock((s) => s.locked);
   const { width } = useWindowDimensions();
   const now = monthOf(todayKey());
   const [year, setYear] = useState(value?.year ?? now.year);
@@ -172,7 +175,7 @@ export function PeriodSheet({
   const wide = width >= 640;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={visible && !locked} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <View style={[styles.root, wide ? styles.centered : { justifyContent: 'flex-end', paddingBottom: Math.max(insets.bottom, Space.md) + Space.sm }]}>
         <Pressable style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
         <View accessibilityViewIsModal aria-modal style={[styles.sheet, { borderColor: 'rgba(255,255,255,0.08)' }]}>
