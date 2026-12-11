@@ -14,15 +14,28 @@ export const isSupabaseConfigured = /^https?:\/\//.test(url) && !url.includes('y
 export const supabaseUrl = url.replace(/\/+$/, '');
 export const supabasePublishableKey = key;
 
+const baseUrl = isSupabaseConfigured ? url : 'https://not-configured.supabase.co';
+
+/**
+ * Where the session is saved: the name Supabase uses by default, spelled out so the app can read the
+ * saved session itself (see rememberedSession in auth.ts). Changing it would sign everyone out.
+ */
+export const sessionStorageKey = `sb-${new URL(baseUrl).hostname.split('.')[0]}-auth-token`;
+
 export const supabase = createClient(
-  isSupabaseConfigured ? url : 'https://not-configured.supabase.co',
+  baseUrl,
   isSupabaseConfigured ? key : 'not-configured',
   {
     auth: {
       storage: AsyncStorage,
+      storageKey: sessionStorageKey,
       autoRefreshToken: true,
       persistSession: true,
-      // On the web, Google sign-in returns to the page with the session in the URL.
+      // Links back from Google and from emails carry a one-time code, and only the app or browser that
+      // asked for the link holds the secret it's swapped with. So nobody can sign someone into another
+      // account with a crafted link, and an intercepted link is useless elsewhere.
+      flowType: 'pkce',
+      // On the web, Google sign-in and email links return to the page with the code in the URL.
       detectSessionInUrl: Platform.OS === 'web',
     },
   },

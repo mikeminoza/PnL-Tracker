@@ -19,6 +19,7 @@ export default function ResetPasswordScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const session = useAuth((s) => s.session);
+  const linkProblem = useAuth((s) => s.linkProblem);
   // Fixed when the screen opens: saving the password clears the store's flag, but the wording shouldn't change.
   const [recovery] = useState(() => useAuth.getState().recovery);
   const params = useLocalSearchParams<{ error?: string }>();
@@ -32,9 +33,11 @@ export default function ResetPasswordScreen() {
 
   if (!session) {
     // An expired or reused link brings the user here without a session. On the web the reason is in the URL.
+    // A link opened in another browser carries a code this one can't use.
     const reason =
       params.error ??
-      (Platform.OS === 'web' && typeof window !== 'undefined' ? parseAuthParams(window.location.href).get('error_description') : null);
+      (Platform.OS === 'web' && typeof window !== 'undefined' ? parseAuthParams(window.location.href).get('error_description') : null) ??
+      (linkProblem === 'elsewhere' ? 'Open the reset link on the phone or in the browser where you asked for it, or request a new one.' : null);
     return (
       <ScrollView style={{ backgroundColor: p.paper }} contentContainerStyle={[styles.content, padding]}>
         <ScreenHeader title="This link didn’t work" />

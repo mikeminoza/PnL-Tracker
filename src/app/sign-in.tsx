@@ -8,11 +8,14 @@ import { Credit } from '@/components/credit';
 import { Field, Input, Notice } from '@/components/form';
 import { GoogleIcon } from '@/components/icons';
 import { Button, Glow, Rule, Segmented, Txt } from '@/components/ui';
-import { signInWithEmail, signInWithGoogle, signUpWithEmail } from '@/lib/auth';
+import { pageLinkError, signInWithEmail, signInWithGoogle, signUpWithEmail, useAuth } from '@/lib/auth';
 import { friendlyError } from '@/lib/errors';
 import { Font, Space, usePalette } from '@/lib/theme';
 
 type Mode = 'sign-in' | 'sign-up';
+
+const LINK_ELSEWHERE =
+  'That link only signs in on the phone or in the browser where you asked for it. If it was to confirm your email, that’s done: sign in below.';
 
 export default function SignInScreen() {
   const p = usePalette();
@@ -25,6 +28,12 @@ export default function SignInScreen() {
   const params = useLocalSearchParams<{ notice?: string }>();
   const [error, setError] = useState<string | null>(params.notice ?? null);
   const [info, setInfo] = useState<string | null>(null);
+  // On the web: why the link that opened the page didn't sign in. A confirmation link opened in another
+  // browser confirms the email but can't sign in here. Hidden once the person does something else.
+  const linkProblem = useAuth((s) => s.linkProblem);
+  const [linkDismissed, setLinkDismissed] = useState(!!params.notice);
+  const linkInfo = !linkDismissed && linkProblem === 'elsewhere' ? LINK_ELSEWHERE : null;
+  const linkError = !linkDismissed && linkProblem === 'failed' ? friendlyError(pageLinkError ?? 'Email link is invalid or has expired') : null;
 
   const emailError = email.trim() && !/^\S+@\S+\.\S+$/.test(email.trim()) ? 'Enter a valid email address.' : undefined;
   const passwordError = mode === 'sign-up' && password && password.length < 6 ? 'Use at least 6 characters.' : undefined;
@@ -34,6 +43,7 @@ export default function SignInScreen() {
     setMode(next);
     setError(null);
     setInfo(null);
+    setLinkDismissed(true);
   };
 
   const submit = async () => {
@@ -41,6 +51,7 @@ export default function SignInScreen() {
     setBusy('email');
     setError(null);
     setInfo(null);
+    setLinkDismissed(true);
     try {
       if (mode === 'sign-in') {
         await signInWithEmail(email, password);
@@ -64,6 +75,7 @@ export default function SignInScreen() {
     setBusy('google');
     setError(null);
     setInfo(null);
+    setLinkDismissed(true);
     try {
       await signInWithGoogle();
     } catch (e) {
@@ -141,8 +153,8 @@ export default function SignInScreen() {
           </Pressable>
         )}
 
-        <Notice message={error} />
-        <Notice message={info} tone="info" />
+        <Notice message={error ?? linkError} />
+        <Notice message={info ?? linkInfo} tone="info" />
 
         <Button
           label={busy === 'email' ? (mode === 'sign-in' ? 'Signing in…' : 'Creating account…') : mode === 'sign-in' ? 'Sign in' : 'Create account'}

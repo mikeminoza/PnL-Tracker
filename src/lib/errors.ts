@@ -17,6 +17,8 @@ export function friendlyError(error: unknown): string {
   if (m.includes('reauthentication')) return 'For security, sign out, sign in again, then change your password.';
   if (m.includes('invalid or has expired') || m.includes('otp_expired'))
     return 'This link has expired or was already used. Request a new one.';
+  if (m.includes('code verifier') || m.includes('didn’t include a sign-in code'))
+    return 'Open the link on the phone or in the browser where you asked for it. If it was to confirm your email, that’s done: sign in.';
   if (m.includes('auth session missing')) return 'Your session has ended. Sign in again, or request a new reset link.';
   if (
     m.includes('does not exist') ||
