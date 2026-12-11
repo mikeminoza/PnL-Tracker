@@ -7,7 +7,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field, Input, Notice } from '@/components/form';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { Button, Pnl, Rule, Segmented, Txt } from '@/components/ui';
 import {
   convertFills,
@@ -23,6 +23,7 @@ import {
   type DecimalMark,
   type FieldInfo,
   type ImportResult,
+  type OpenPosition,
   type Layout,
   type Mapping,
 } from '@/lib/csv';
@@ -119,6 +120,7 @@ function startsLikeReport(bytes: Uint8Array) {
 export default function ImportScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const existing = useTrades((s) => s.trades);
   const addTrades = useTrades((s) => s.addTrades);
   const userId = useAuth((s) => s.session?.user.id);
@@ -135,6 +137,8 @@ export default function ImportScreen() {
   const [dateOrder, setDateOrder] = useState<DateOrder>('mdy');
   const [dateOrderKnown, setDateOrderKnown] = useState(true);
   const [buySellPrices, setBuySellPrices] = useState(false);
+  // Fills files: the positions (by key) that were open before the file, as answered for each.
+  const [openBefore, setOpenBefore] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [imported, setImported] = useState<number | null>(null);
   /** True from picking a file until it's read: a big report can take a moment to unpack. */
@@ -161,6 +165,7 @@ export default function ImportScreen() {
     setDateOrder(order ?? 'mdy');
     setDateOrderKnown(order !== null);
     setBuySellPrices(priceHeaders.some((h) => h.includes('buy') || h.includes('sell')));
+    setOpenBefore([]);
   };
 
   const load = async (source: Source) => {
@@ -253,9 +258,10 @@ export default function ImportScreen() {
     if (!file || !ready) return null;
     const columns = mappingFor(mapping, layout);
     return layout === 'fills'
-      ? convertFills(file.rows, columns, { dateOrder, decimal: file.decimal }, existing)
+      ? convertFills(file.rows, columns, { dateOrder, decimal: file.decimal, openBefore }, existing)
       : convertRows(file.rows, columns, { dateOrder, buySellPrices, decimal: file.decimal }, existing);
-  }, [file, mapping, layout, dateOrder, buySellPrices, existing, ready]);
+  }, [file, mapping, layout, dateOrder, buySellPrices, openBefore, existing, ready]);
+  const maybeOpenBefore = result?.maybeOpenBefore ?? [];
   // Dates written year first (2026-11-30) read only one way, so there's no format to choose.
   const yearFirst = useMemo(
     () => !!file && mapping.date !== undefined && file.rows.every((r) => /^\d{4}[-/.]\d/.test(r[mapping.date!] ?? '')),
@@ -268,12 +274,12 @@ export default function ImportScreen() {
     setImported(trades.length);
   };
 
-  const padding = { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl };
+  const padding = { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl };
 
   if (imported !== null) {
     return (
       <ScrollView style={{ backgroundColor: p.paper }} contentContainerStyle={[styles.content, padding]}>
-        <ScreenHeader title="Import done" />
+        <ScreenHeader title="Import done" onClose={close} />
         <Txt variant="body" color={p.muted}>
           {imported} {imported === 1 ? 'trade was' : 'trades were'} added to your account. They’re saved on this phone now and upload
           in the background.
@@ -329,12 +335,14 @@ export default function ImportScreen() {
                 {file.rows.length} {file.rows.length === 1 ? 'row' : 'rows'}, {file.headers.length} columns
               </Txt>
             </View>
-            <Pressable accessibilityRole="button" onPress={pick} hitSlop={8}>
+            <Pressable accessibilityRole="button" onPress={pick} hitSlop={8} disabled={reading}>
               <Txt variant="smallStrong" color={p.accent}>
-                Choose another
+                {reading ? 'Reading…' : 'Choose another'}
               </Txt>
             </Pressable>
           </View>
+          {/* A second file that can't be read keeps this one, and says why here. */}
+          <Notice message={error} />
 
           <View style={styles.option}>
             <Txt variant="smallStrong">Each row in the file is</Txt>
@@ -393,6 +401,41 @@ export default function ImportScreen() {
                 onChange={(v) => setBuySellPrices(v === 'buysell')}
               />
               <Txt variant="tiny">With buy and sell prices, a short’s sell price is used as its entry.</Txt>
+            </View>
+          )}
+
+          {layout === 'fills' && maybeOpenBefore.length > 0 && (
+            <View style={styles.option}>
+              <Txt variant="smallStrong">
+                {listSymbols(maybeOpenBefore.map((o) => o.symbol))} {maybeOpenBefore.length === 1 ? 'doesn’t' : 'don’t'} end flat in this file. For{' '}
+                {maybeOpenBefore.length === 1 ? 'it' : 'each'}, was the position
+              </Txt>
+              {/* Each symbol has its own answer: one can have been held before the file while another is still open after it. */}
+              {maybeOpenBefore.map((o) => {
+                const key = o.key ?? o.symbol;
+                const before = openBefore.includes(key);
+                return (
+                  <View key={key} style={styles.openBefore}>
+                    {maybeOpenBefore.length > 1 && <Txt variant="small">{o.symbol}</Txt>}
+                    <Segmented
+                      options={[
+                        { key: 'after', label: 'Still open at the end' },
+                        { key: 'before', label: 'Open before the file' },
+                      ]}
+                      value={before ? 'before' : 'after'}
+                      onChange={(v) => setOpenBefore((keys) => (v === 'before' ? [...keys.filter((k) => k !== key), key] : keys.filter((k) => k !== key)))}
+                    />
+                    {before && (
+                      <Txt variant="tiny">
+                        Opened before the first row ({o.side} {o.quantity}). The buys and sells that close it are left out, since its entry isn’t in the file.
+                      </Txt>
+                    )}
+                  </View>
+                );
+              })}
+              <Txt variant="tiny">
+                Pick “Open before the file” if the first buy or sell closed something you already held. Otherwise the trades are paired the wrong way round.
+              </Txt>
             </View>
           )}
 
@@ -568,6 +611,19 @@ function ColumnPicker({
   );
 }
 
+/** "AAPL (long 100), TSLA (short 5) and 3 more" */
+function describePositions(positions: OpenPosition[]): string {
+  const shown = positions.slice(0, 4).map((o) => `${o.symbol} (${o.side} ${o.quantity})`).join(', ');
+  return positions.length > 4 ? `${shown} and ${positions.length - 4} more` : shown;
+}
+
+/** "AAPL", "AAPL and TSLA", "AAPL, TSLA, MSFT and 2 more" */
+function listSymbols(symbols: string[]): string {
+  if (symbols.length === 1) return symbols[0];
+  if (symbols.length <= 3) return `${symbols.slice(0, -1).join(', ')} and ${symbols.at(-1)}`;
+  return `${symbols.slice(0, 3).join(', ')} and ${symbols.length - 3} more`;
+}
+
 function Preview({ result }: { result: ImportResult }) {
   const p = usePalette();
   const firstFew = result.trades.slice(0, 3);
@@ -590,19 +646,21 @@ function Preview({ result }: { result: ImportResult }) {
       )}
       {open.length > 0 && (
         <Txt variant="small">
-          Still open at the end of the file, so left out until they close:{' '}
-          {open
-            .slice(0, 4)
-            .map((o) => `${o.symbol} (${o.side} ${o.quantity})`)
-            .join(', ')}
-          {open.length > 4 ? ` and ${open.length - 4} more` : ''}. Import a later file once they’re closed.
+          Still open at the end of the file, so left out until they close: {describePositions(open)}. Import a later file once they’re
+          closed.
+        </Txt>
+      )}
+      {!!result.carriedFills && (
+        <Txt variant="small">
+          {result.carriedFills} {result.carriedFills === 1 ? 'buy or sell closes a position' : 'buys and sells close positions'} opened before
+          this file, so {result.carriedFills === 1 ? 'it’s' : 'they’re'} left out.
         </Txt>
       )}
       {result.duplicates > 0 && (
         <Txt variant="small">
           {result.fills !== undefined
             ? `${result.duplicates} ${result.duplicates === 1 ? 'trade matches one' : 'trades match ones'} already in your account and will be skipped.`
-            : `${result.duplicates} ${result.duplicates === 1 ? 'row matches a trade' : 'rows match trades'} already in your account (or repeated in the file) and will be skipped.`}
+            : `${result.duplicates} ${result.duplicates === 1 ? 'row matches a trade' : 'rows match trades'} already in your account and will be skipped.`}
         </Txt>
       )}
       {result.skipped.length > 0 && (
@@ -685,6 +743,10 @@ const styles = StyleSheet.create({
   },
   option: {
     gap: 6,
+  },
+  openBefore: {
+    gap: 4,
+    marginTop: Space.xs,
   },
   preview: {
     gap: Space.sm,

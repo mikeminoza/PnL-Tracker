@@ -225,6 +225,13 @@ export function detectDateOrder(values: string[]): DateOrder | null {
 
 export function parseCsvDate(value: string, order: DateOrder): DateKey | null {
   const s = value.trim();
+  // A moment with its offset from UTC ("2026-12-01T04:30:00Z", "…+02:00"): the day it was here.
+  const zoned = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|[+-]\d{2}:?\d{2})$/i);
+  if (zoned) {
+    const offset = zoned[3].toUpperCase() === 'Z' ? 'Z' : zoned[3].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2');
+    const t = Date.parse(`${zoned[1]}T${zoned[2]}${offset}`);
+    if (!Number.isNaN(t)) return toKey(new Date(t));
+  }
   const make = (y: number, m: number, d: number) => {
     const key = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     return isValidKey(key) ? key : null;
@@ -321,10 +328,15 @@ export function parseFill(value: string): { buy: boolean; closing: boolean | nul
   return null;
 }
 
+/**
+ * A whole trade's direction. A side that names the closing order says the trade went the other way:
+ * "buy to cover" closes a short, "sell to close" a long.
+ */
 export function parseSide(value: string): Side | null {
-  const s = value.trim().toLowerCase();
-  if (['long', 'l', 'buy', 'b', 'bot', 'bought', 'buy to open', 'bto', 'buy to cover'].includes(s)) return 'long';
-  if (['short', 's', 'sell', 'sld', 'sold', 'sell short', 'ss', 'sell to open', 'sto'].includes(s)) return 'short';
+  const s = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (['long', 'l', 'buy', 'b', 'bot', 'bought', 'buy to open', 'bto', 'sell to close', 'stc'].includes(s)) return 'long';
+  if (['short', 's', 'sell', 'sld', 'sold', 'sell short', 'short sell', 'ss', 'sell to open', 'sto', 'buy to cover', 'btc', 'cover'].includes(s))
+    return 'short';
   return null;
 }
 
@@ -341,12 +353,19 @@ export interface ImportOptions {
   buySellPrices: boolean;
   /** From detectDecimalMark; a dot when left out. */
   decimal?: DecimalMark;
+  /**
+   * Fills files: which of the positions that don't end flat (their keys, from
+   * ImportResult.maybeOpenBefore) were open before the first row, rather than still open after the last.
+   */
+  openBefore?: string[];
 }
 
 export interface OpenPosition {
   symbol: string;
   side: Side;
   quantity: number;
+  /** In maybeOpenBefore: what options.openBefore names it by. */
+  key?: string;
 }
 
 export interface ImportResult {
@@ -359,13 +378,62 @@ export interface ImportResult {
   open?: OpenPosition[];
   /** Fills files: every row went the same way, which usually means the buy/sell column is missing. */
   oneWay?: boolean;
+  /**
+   * Fills files: positions that may have been open before the first row instead of after the last: the
+   * file doesn't end flat for them, and their first fill would close them. The file alone can't tell
+   * which (options.openBefore picks, for each), so the import screen asks.
+   */
+  maybeOpenBefore?: OpenPosition[];
+  /** Fills files, with openBefore: how many buys and sells closed positions opened before the file, left out. */
+  carriedFills?: number;
 }
 
 const tradeKey = (t: Pick<Trade, 'symbol' | 'side' | 'date' | 'quantity' | 'entryPrice' | 'exitPrice'>) =>
   [t.symbol, t.side, t.date, t.quantity, t.entryPrice, t.exitPrice].join('|');
 
+/**
+ * Matches a file's trades against the account's, one for one: importing a file twice adds nothing the
+ * second time, while three identical scalps in one file are three trades. Returns whether the trade is
+ * already in the account (and uses up that match).
+ */
+function duplicateChecker(existing: Trade[]): (t: TradeInput) => boolean {
+  const left = new Map<string, number>();
+  for (const t of existing) left.set(tradeKey(t), (left.get(tradeKey(t)) ?? 0) + 1);
+  return (t) => {
+    const key = tradeKey(t);
+    const n = left.get(key) ?? 0;
+    if (n > 0) left.set(key, n - 1);
+    return n > 0;
+  };
+}
+
+/** Seconds into the day from a time column, or from a date column that has the time in it. */
+function rowTime(timeText: string): number | null {
+  return parseTimeOfDay(timeText);
+}
+
+/**
+ * The order to read rows in: oldest first. Many brokers list the newest first; a file that mostly runs
+ * backwards is turned round, then sorted by date (and time, when every row has one), keeping the file's
+ * order for rows that tie. Trades are stamped in this order, which streaks and tilt alerts rely on.
+ */
+function chronological<T extends { date: DateKey; time: number | null }>(items: T[]): T[] {
+  const timed = items.every((i) => i.time !== null);
+  const compare = (a: T, b: T) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : timed ? a.time! - b.time! : 0);
+  let forward = 0;
+  let backward = 0;
+  for (let i = 1; i < items.length; i++) {
+    const c = compare(items[i - 1], items[i]);
+    if (c < 0) forward += 1;
+    else if (c > 0) backward += 1;
+  }
+  const ordered = backward > forward ? [...items].reverse() : [...items];
+  return ordered.sort(compare); // stable, so ties keep the file's order
+}
+
 export function convertRows(rows: string[][], mapping: Mapping, options: ImportOptions, existing: Trade[]): ImportResult {
-  const known = new Set(existing.map(tradeKey));
+  const isDuplicate = duplicateChecker(existing);
+  const read: { trade: TradeInput; date: DateKey; time: number | null }[] = [];
   const trades: TradeInput[] = [];
   const skipped: ImportResult['skipped'] = [];
   let duplicates = 0;
@@ -404,8 +472,9 @@ export function convertRows(rows: string[][], mapping: Mapping, options: ImportO
 
     const stopText = cell(row, 'stopPrice');
     const stop = stopText ? num(stopText) : NaN;
-    // A stop on the wrong side of the entry can't give a meaningful R, so it's left out rather than skipping the trade.
-    const stopValid = stop >= 0 && stop !== entryPrice && (side === 'long' ? stop < entryPrice : stop > entryPrice);
+    // A stop of 0 means none (MT4 and cTrader write 0); one on the wrong side of the entry can't give a
+    // meaningful R. Either way it's left out rather than skipping the trade.
+    const stopValid = stop > 0 && stop !== entryPrice && (side === 'long' ? stop < entryPrice : stop > entryPrice);
 
     const trade: TradeInput = {
       symbol,
@@ -425,15 +494,13 @@ export function convertRows(rows: string[][], mapping: Mapping, options: ImportO
       reportedPnl: null,
     };
 
-    const key = tradeKey(trade);
-    if (known.has(key)) {
-      duplicates += 1;
-      return;
-    }
-    known.add(key);
-    trades.push(trade);
+    read.push({ trade, date, time: rowTime(cell(row, 'date')) });
   });
 
+  for (const { trade } of chronological(read)) {
+    if (isDuplicate(trade)) duplicates += 1;
+    else trades.push(trade);
+  }
   return { trades, skipped, duplicates };
 }
 
@@ -468,6 +535,8 @@ interface Position {
   multiplier: number;
   /** How much is still open: always positive. */
   size: number;
+  /** Opened before the file, so its entry is unknown: the fills that close it make no trade. */
+  carried: boolean;
   entryQty: number;
   entryValue: number;
   exitQty: number;
@@ -487,16 +556,23 @@ interface Position {
  * other way with the rest, its fees split by quantity.
  *
  * Left out: positions still open after the last row, and a fill that says it closes ("sell to close")
- * when nothing is open, which means the file starts after the position was opened.
+ * when nothing is open, which means the file starts after the position was opened. A symbol that
+ * doesn't end flat may instead have been open before the first row (options.openBefore): its first
+ * fills then close that position, and make no trade since its entry isn't in the file.
  */
-export function convertFills(rows: string[][], mapping: Mapping, options: Pick<ImportOptions, 'dateOrder' | 'decimal'>, existing: Trade[]): ImportResult {
-  const known = new Set(existing.map(tradeKey));
+export function convertFills(
+  rows: string[][],
+  mapping: Mapping,
+  options: Pick<ImportOptions, 'dateOrder' | 'decimal' | 'openBefore'>,
+  existing: Trade[],
+): ImportResult {
+  const isDuplicate = duplicateChecker(existing);
   const skipped: ImportResult['skipped'] = [];
   const cell = (row: string[], key: FieldKey) => (mapping[key] === undefined ? '' : (row[mapping[key]!] ?? ''));
   const num = (text: string) => parseCsvNumber(text, options.decimal);
 
   // Read each row.
-  const fills: Fill[] = [];
+  const read: Fill[] = [];
   rows.forEach((row, index) => {
     const line = index + 2; // +1 for the header row, +1 because people count lines from 1
     const skip = (reason: string) => skipped.push({ line, reason });
@@ -529,7 +605,7 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
     const stopText = cell(row, 'stopPrice');
     const timeText = mapping.time !== undefined ? cell(row, 'time') : dateText;
 
-    fills.push({
+    read.push({
       line,
       symbol,
       key: `${symbol}|${multiplier}`,
@@ -548,23 +624,14 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
     });
   });
 
-  // Put them in time order. Many brokers list the newest first: a file that mostly runs backwards is
-  // turned round before sorting, so fills on one day without a time still keep their real order.
-  const timed = fills.every((f) => f.time !== null);
-  const compare = (a: Fill, b: Fill) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : timed ? a.time! - b.time! : 0);
-  let forward = 0;
-  let backward = 0;
-  for (let i = 1; i < fills.length; i++) {
-    const c = compare(fills[i - 1], fills[i]);
-    if (c < 0) forward += 1;
-    else if (c > 0) backward += 1;
-  }
-  if (backward > forward) fills.reverse();
-  fills.sort(compare); // stable, so fills at the same time keep the file's order
+  // Put them in time order: a newest-first file is turned round before sorting, so fills on one day
+  // without a time still keep their real order.
+  const fills = chronological(read);
 
   // Walk through them with one open position per symbol.
   const trades: TradeInput[] = [];
   let duplicates = 0;
+  let carriedFills = 0;
   const open = new Map<string, Position>();
 
   const start = (f: Fill, quantity: number, fees: number, withDetails: boolean): Position => ({
@@ -572,6 +639,7 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
     side: f.buy ? 'long' : 'short',
     multiplier: f.multiplier,
     size: quantity,
+    carried: false,
     entryQty: quantity,
     entryValue: quantity * f.price,
     exitQty: 0,
@@ -586,7 +654,7 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
   const finish = (pos: Position, date: DateKey) => {
     const entryPrice = tidy(pos.entryValue / pos.entryQty);
     const exitPrice = tidy(pos.exitValue / pos.exitQty);
-    const stopValid = pos.stop >= 0 && pos.stop !== entryPrice && (pos.side === 'long' ? pos.stop < entryPrice : pos.stop > entryPrice);
+    const stopValid = pos.stop > 0 && pos.stop !== entryPrice && (pos.side === 'long' ? pos.stop < entryPrice : pos.stop > entryPrice);
     const trade: TradeInput = {
       symbol: pos.symbol.slice(0, 16),
       side: pos.side,
@@ -604,13 +672,26 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
       externalId: null,
       reportedPnl: null,
     };
-    const key = tradeKey(trade);
-    if (known.has(key)) duplicates += 1;
-    else {
-      known.add(key);
-      trades.push(trade);
-    }
+    if (isDuplicate(trade)) duplicates += 1;
+    else trades.push(trade);
   };
+
+  // Where each symbol would end if the file started flat. One that doesn't end flat, and whose first
+  // fill would close the position that makes it end flat, may have been open before the file instead.
+  const net = new Map<string, number>();
+  const first = new Map<string, Fill>();
+  for (const f of fills) {
+    net.set(f.key, (net.get(f.key) ?? 0) + (f.buy ? f.quantity : -f.quantity));
+    if (!first.has(f.key)) first.set(f.key, f);
+  }
+  const before = new Map<string, Position>();
+  for (const [key, n] of net) {
+    const f = first.get(key)!;
+    // A first fill that says it opened ("buy to open") can't have closed anything.
+    if (Math.abs(n) <= 1e-9 * f.quantity || n > 0 !== f.buy || f.closing === false) continue;
+    before.set(key, { ...start(f, tidy(Math.abs(n)), 0, false), side: n > 0 ? 'short' : 'long', carried: true });
+  }
+  for (const [key, pos] of before) if (options.openBefore?.includes(key)) open.set(key, { ...pos });
 
   for (const f of fills) {
     const pos = open.get(f.key);
@@ -618,6 +699,22 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
       if (f.closing === true) {
         skipped.push({ line: f.line, reason: `${f.buy ? 'buys' : 'sells'} to close, but nothing earlier in the file opened the position` });
       } else open.set(f.key, start(f, f.quantity, f.fees, true));
+      continue;
+    }
+
+    if (pos.carried) {
+      // Part of a position opened before the file: no entry to pair with, so no trade until it's flat.
+      carriedFills += 1;
+      if ((pos.side === 'long') === f.buy) {
+        pos.size += f.quantity;
+        continue;
+      }
+      const closed = Math.min(f.quantity, pos.size);
+      pos.size -= closed;
+      if (pos.size > 1e-9 * f.quantity) continue;
+      open.delete(f.key);
+      const rest = f.quantity - closed;
+      if (rest > 1e-9 * f.quantity) open.set(f.key, start(f, rest, f.fees * (rest / f.quantity), false));
       continue;
     }
 
@@ -654,5 +751,7 @@ export function convertFills(rows: string[][], mapping: Mapping, options: Pick<I
     fills: fills.length,
     open: [...open.values()].map((p) => ({ symbol: p.symbol.slice(0, 16), side: p.side, quantity: tidy(p.size) })),
     oneWay: fills.length > 1 && fills.every((f) => f.buy === fills[0].buy),
+    maybeOpenBefore: [...before].map(([key, p]) => ({ symbol: p.symbol.slice(0, 16), side: p.side, quantity: p.size, key })),
+    carriedFills,
   };
 }

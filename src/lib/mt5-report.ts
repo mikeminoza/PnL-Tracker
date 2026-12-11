@@ -1,7 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 
 import { parseCsvDate, parseCsvNumber } from './csv';
-import { toKey, type DateKey } from './dates';
+import { isValidKey, type DateKey } from './dates';
 import type { TradeInput } from './pnl';
 
 /**
@@ -183,11 +183,15 @@ export function findPositionsHeader(rows: string[][]): number {
   });
 }
 
-/** Excel stores some dates as day counts since 1899-12-30. */
+/**
+ * Excel stores some dates as day counts since 1899-12-30. The count names a calendar day, not a
+ * moment, so it's turned into a date in UTC, where no time zone or daylight saving can move it.
+ */
 function parseReportDate(value: string): DateKey | null {
   if (/^\d{5}(\.\d+)?$/.test(value.trim())) {
-    const days = Math.floor(Number(value));
-    return toKey(new Date(Date.UTC(1899, 11, 30) + days * 86_400_000 + new Date().getTimezoneOffset() * 60_000));
+    const day = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(value)) * 86_400_000);
+    const key = `${day.getUTCFullYear()}-${String(day.getUTCMonth() + 1).padStart(2, '0')}-${String(day.getUTCDate()).padStart(2, '0')}`;
+    return isValidKey(key) ? key : null;
   }
   // MT5 writes "2026.11.25 14:30:05", which reads the same either way round.
   return parseCsvDate(value, 'mdy');
