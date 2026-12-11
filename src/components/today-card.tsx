@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
 
 
 import { formatMoney } from '@/lib/format';
+import { useReduceMotion } from '@/lib/motion';
 import { TILT_LOSSES, dayNet, lossStreakOn } from '@/lib/pnl';
 import { useTrades } from '@/lib/store';
 import { useToday } from '@/lib/today';
@@ -20,7 +21,7 @@ import { Card, Pnl, Txt } from './ui';
  */
 export function TodayCard() {
   const p = usePalette();
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const trades = useTrades((s) => s.trades);
   const { dailyGoal, dailyLossLimit } = useTrades((s) => s.settings);
   const [width, setWidth] = useState(0);

@@ -1,8 +1,9 @@
 import { useIsFocused } from 'expo-router';
 import { useEffect, type ReactNode } from 'react';
 import { StyleSheet, View, type DimensionValue } from 'react-native';
-import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
+import { useReduceMotion } from '@/lib/motion';
 import { Radius, Space, usePalette } from '@/lib/theme';
 
 /**
@@ -16,7 +17,7 @@ import { Radius, Space, usePalette } from '@/lib/theme';
 export type SkeletonKind = 'overview' | 'list' | 'calendar';
 
 export function Skeleton({ kind, label }: { kind: SkeletonKind; label: string }) {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const focused = useIsFocused();
   const pulse = useSharedValue(1);
   useEffect(() => {

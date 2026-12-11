@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
 import { Modal, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
 
 import { useLock } from '@/lib/lock';
+import { useReduceMotion } from '@/lib/motion';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
 
 import { TrashIcon, WarningIcon } from './icons';
@@ -71,7 +72,7 @@ export function ConfirmHost() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const request = useConfirm((s) => s.request);
   const visible = useConfirm((s) => s.visible);
   const busy = useConfirm((s) => s.busy);

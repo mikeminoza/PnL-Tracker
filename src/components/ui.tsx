@@ -12,10 +12,10 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { formatPnl, signTone } from '@/lib/format';
-import { useCountUp } from '@/lib/motion';
+import { useCountUp, useReduceMotion } from '@/lib/motion';
 import { Font, Radius, Size, Space, usePalette, type Palette } from '@/lib/theme';
 
 type Variant = 'h1' | 'h2' | 'h3' | 'body' | 'bodyStrong' | 'small' | 'smallStrong' | 'tiny';
@@ -106,7 +106,7 @@ export function PressableScale({
   children,
   ...rest
 }: Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; scaleTo?: number; children?: ReactNode }) {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const scale = useSharedValue(1);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   return (
@@ -209,7 +209,7 @@ export function Segmented<T extends string>({
   style?: StyleProp<ViewStyle>;
 }) {
   const p = usePalette();
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const [width, setWidth] = useState(0);
   const index = Math.max(0, options.findIndex((o) => o.key === value));
   const segment = options.length ? (width - PAD * 2) / options.length : 0;

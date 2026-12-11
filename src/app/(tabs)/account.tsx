@@ -1,17 +1,19 @@
 import { router, useScrollToTop } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Switch, View, type ScrollViewInstance } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Credit } from '@/components/credit';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { LevelHeader } from '@/components/game-cards';
-import { Button, Card, Glow, Rule, Txt } from '@/components/ui';
+import { Button, Card, Glow, Rule, Segmented, Txt } from '@/components/ui';
 import { deleteAccount, signOut, useAuth } from '@/lib/auth';
 import { useAvatar } from '@/lib/avatar';
 import { friendlyError } from '@/lib/errors';
 import { parseNumber } from '@/lib/format';
 import { biometricSupport, setLockEnabled, useLock, type BiometricSupport } from '@/lib/lock';
+import { LITE_MOTION, useMotionChoice, type MotionChoice } from '@/lib/motion';
 import { askNotificationPermission } from '@/lib/notify';
 import { useTrades } from '@/lib/store';
 import { Space, usePalette } from '@/lib/theme';
@@ -116,6 +118,11 @@ export default function AccountScreen() {
         Privacy
       </Txt>
       <LockSetting />
+
+      <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>
+        Animations
+      </Txt>
+      <MotionSetting />
 
       <View style={[styles.gutter, styles.actions, { marginTop: Space.xxl }]}>
         <Notice message={error} />
@@ -300,6 +307,37 @@ function LockSetting() {
           trackColor={{ true: p.accent, false: p.rule }}
         />
       </View>
+    </Card>
+  );
+}
+
+const MOTION_CHOICES: { key: MotionChoice; label: string }[] = [
+  { key: 'auto', label: 'Auto' },
+  { key: 'lighter', label: 'Lighter' },
+  { key: 'off', label: 'Off' },
+];
+
+/** How much the app moves on this phone: for a phone that struggles, or anyone who'd rather it kept still. */
+function MotionSetting() {
+  const p = usePalette();
+  const choice = useMotionChoice((s) => s.choice);
+  const system = useReducedMotion();
+  const detail = {
+    auto: LITE_MOTION
+      ? 'Lighter on this phone, as it has little memory: the mascot keeps still between its moves.'
+      : 'Full motion. Pick Lighter if the app feels slow on this phone.',
+    lighter: 'The mascot keeps still between its moves, which play at 30 frames a second. Numbers and charts still animate.',
+    off: 'Nothing moves: numbers and charts appear at once, and the mascot stands still.',
+  }[choice];
+  return (
+    <Card style={[styles.block, { marginTop: 0, gap: Space.sm }]}>
+      <Segmented options={MOTION_CHOICES} value={choice} onChange={(next) => useMotionChoice.setState({ choice: next })} />
+      <Txt variant="small">{detail} Only on this phone.</Txt>
+      {system && choice !== 'off' ? (
+        <Txt variant="small" color={p.warn}>
+          Your phone’s Reduce Motion setting is on, so animations stay off whatever you pick here.
+        </Txt>
+      ) : null}
     </Card>
   );
 }

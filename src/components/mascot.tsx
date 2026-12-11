@@ -5,7 +5,6 @@ import Animated, {
   cancelAnimation,
   useAnimatedReaction,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withRepeat,
   withSequence,
@@ -17,7 +16,7 @@ import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGr
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { sproutStage, type Look, type Outfit } from '@/lib/game';
-import { LITE_MOTION, useAppInFront } from '@/lib/motion';
+import { useAppInFront, useLiteMotion, useReduceMotion } from '@/lib/motion';
 import { Font } from '@/lib/theme';
 
 import { COSTUMES } from './costumes';
@@ -148,7 +147,7 @@ interface MascotProps {
    * Idle life: a bounce, a swaying sprout, blinks, winks, glances, waves, and the costume's move
    * now and then. Skipped with Reduce Motion and while the app is in the background. Low-end
    * phones keep the blinks and winks, and play the move only when tapped or a costume is picked
-   * (see LITE_MOTION). Screens pass false while they're hidden.
+   * (see useLiteMotion). Screens pass false while they're hidden.
    */
   animate?: boolean;
   /** Tapping plays the costume's move and it says its line. */
@@ -173,7 +172,7 @@ interface MascotProps {
  * that can move is the live figure.
  */
 export const Mascot = memo(function Mascot(props: MascotProps) {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const { animate = false, interactive = false, playKey, grow = 1, moveAt } = props;
   const still = moveAt !== undefined || (!interactive && typeof grow === 'number' && (reduce || (!animate && playKey === undefined)));
   if (!still) return <LiveMascot {...props} />;
@@ -250,11 +249,14 @@ function LiveMascot({
   style,
 }: MascotProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const inFront = useAppInFront();
   const live = animate && !reduce && inFront;
-  // On a low-end phone the figure keeps still between moves: blinks, but no bounce, sway, waves or glances.
-  const lively = live && !LITE_MOTION;
+  // On a low-end phone (or with lighter animations chosen) the figure keeps still between moves:
+  // blinks, but no bounce, sway, waves or glances, and its moves are recorded at fewer frames a second.
+  const lite = useLiteMotion();
+  const lively = live && !lite;
+  const fps = moveFps(lite);
   const full = variant === 'full';
   const view = VIEW[variant];
   const unit = size / view.w;
@@ -264,13 +266,13 @@ function LiveMascot({
 
   // The face a move makes, and its frames, recorded ahead of time on phones (see useMoveFrames).
   const moveFace: Face = costume.move.face ?? mood;
-  const frames = useMoveFrames(full && !reduce, look.outfit, pose, moveFace);
+  const frames = useMoveFrames(full && !reduce, look.outfit, pose, moveFace, fps);
   const motion = useMove(full && live, costume.move, playKey, full && lively && idleMoves ? 7500 : null, frames !== null);
   const moving = motion.moving;
   const face: Face = moving ? moveFace : mood;
   // The body's shift, tilt and scale through the move, sampled on the same frames.
-  const samples = useMemo(() => moveSamples(costume.move, frameCount(costume.move.duration, MOVE_FPS)), [costume]);
-  const { beat, glance, beatFace } = useIdleBeats(live && !moving, mood, !LITE_MOTION);
+  const samples = useMemo(() => moveSamples(costume.move, frameCount(costume.move.duration, fps)), [costume, fps]);
+  const { beat, glance, beatFace } = useIdleBeats(live && !moving, mood, !lite);
   const frontArm = full && rightArmInFront(pose);
   // The waving hand's two drawings stay (hidden) through a move, so it ending redraws nothing.
   const waveHand = lively && frontArm && pose === 'wave';
@@ -475,13 +477,14 @@ export function MascotAvatar({
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const tier = tierFor(level);
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const inFront = useAppInFront();
   const chip = Math.max(16, Math.round(size * 0.36));
   const inset = Math.max(2, size * 0.06);
 
   const spin = useSharedValue(0);
-  const spinning = tier.legend && !reduce && !LITE_MOTION && inFront;
+  const lite = useLiteMotion();
+  const spinning = tier.legend && !reduce && !lite && inFront;
   useEffect(() => {
     cancelAnimation(spin);
     spin.set(0);
@@ -533,8 +536,8 @@ export function MascotAvatar({
 // ---------------------------------------------------------------------------------------------
 // Motion
 
-/** How many frames a second a move is recorded in: fewer on low-end phones, which record slower and have less memory to keep them in. */
-const MOVE_FPS = LITE_MOTION ? 30 : 60;
+/** How many frames a second a move is recorded in: fewer for lighter motion, as low-end phones record slower and have less memory to keep them in. */
+const moveFps = (lite: boolean) => (lite ? 30 : 60);
 
 /** A move's recorded frames: what's behind the body (when the costume has anything there) and what's over it. */
 interface MoveFrames {
@@ -561,14 +564,14 @@ const RECORDINGS_KEPT = 4;
 /** How long one slice of recording may run before the JS thread gets a frame back. */
 const RECORD_SLICE_MS = 6;
 
-const recordingKey = (outfit: Outfit, pose: Pose, face: Face) => `${outfit}|${pose}|${face === 'sleepy' ? 'zzz' : ''}`;
+const recordingKey = (outfit: Outfit, pose: Pose, face: Face, fps: number) => `${outfit}|${pose}|${face === 'sleepy' ? 'zzz' : ''}|${fps}`;
 
 /**
  * Records every frame of a costume's move in a pose, a slice at a time between frames so the app
  * stays responsive: a fraction of a second of drawing on a phone, once per costume and pose.
  */
-function recordMove(outfit: Outfit, pose: Pose, face: Face): Recording {
-  const key = recordingKey(outfit, pose, face);
+function recordMove(outfit: Outfit, pose: Pose, face: Face, fps: number): Recording {
+  const key = recordingKey(outfit, pose, face, fps);
   const hit = recordings.get(key);
   if (hit) {
     recordings.delete(key);
@@ -576,7 +579,7 @@ function recordMove(outfit: Outfit, pose: Pose, face: Face): Recording {
     return hit;
   }
   const costume = COSTUMES[outfit];
-  const count = frameCount(costume.move.duration, MOVE_FPS);
+  const count = frameCount(costume.move.duration, fps);
   const recording: Recording = {
     promise: new Promise((resolve) => {
       const cache = newFrameCache();
@@ -621,19 +624,19 @@ function recordMove(outfit: Outfit, pose: Pose, face: Face): Recording {
  * Where a figure's move is drawn from (see MoveSource). Phones record the frames once the figure
  * can move, so they're ready before its first move; until then this is null.
  */
-function useMoveFrames(on: boolean, outfit: Outfit, pose: Pose, face: Face): MoveSource {
-  const key = recordingKey(outfit, pose, face);
+function useMoveFrames(on: boolean, outfit: Outfit, pose: Pose, face: Face, fps: number): MoveSource {
+  const key = recordingKey(outfit, pose, face, fps);
   const [recorded, setRecorded] = useState<{ key: string; frames: MoveFrames | null } | null>(null);
   useEffect(() => {
     if (!on || !RECORDS) return;
     let current = true;
-    void recordMove(outfit, pose, face).promise.then((frames) => {
+    void recordMove(outfit, pose, face, fps).promise.then((frames) => {
       if (current) setRecorded({ key, frames });
     });
     return () => {
       current = false;
     };
-  }, [on, key, outfit, pose, face]);
+  }, [on, key, outfit, pose, face, fps]);
   if (!RECORDS) return 'svg';
   // A recording already done (another figure's, or this one's before a costume change) is used at once.
   const done = recorded?.key === key ? recorded : recordings.get(key)?.done;

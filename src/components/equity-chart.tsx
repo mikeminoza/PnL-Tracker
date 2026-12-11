@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react';
 import { StyleSheet, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import { formatDay } from '@/lib/dates';
 import { formatPnl } from '@/lib/format';
+import { useReduceMotion } from '@/lib/motion';
 import type { EquityPoint } from '@/lib/pnl';
 import { Font, Radius, Size, alpha, usePalette } from '@/lib/theme';
 
@@ -28,7 +29,7 @@ export function EquityChart({ points, height = 200 }: { points: EquityPoint[]; h
 
   // The curve is drawn once, whole; a window sliding open from the left reveals it. Both are
   // transforms on the UI thread, so the draw-in doesn't rebuild the paths on every frame.
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const reveal = useSharedValue(reduce ? 1 : 0);
   const key = points.map((pt) => `${pt.date}:${pt.value}`).join('|');
   useEffect(() => {

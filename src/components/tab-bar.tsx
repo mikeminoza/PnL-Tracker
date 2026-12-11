@@ -2,9 +2,10 @@ import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useReduceMotion } from '@/lib/motion';
 import { Radius, Space, usePalette } from '@/lib/theme';
 
 import { AccountIcon, CalendarIcon, ListIcon, OverviewIcon, PlusIcon } from './icons';
@@ -71,7 +72,7 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
 
 function TabButton({ label, focused, onPress, children }: { label: string; focused: boolean; onPress: () => void; children: ReactNode }) {
   const p = usePalette();
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const on = useSharedValue(focused ? 1 : 0);
   useEffect(() => {
     on.set(reduce ? (focused ? 1 : 0) : withTiming(focused ? 1 : 0, { duration: 200 }));

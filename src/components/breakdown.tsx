@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
 import { formatPercent, formatR } from '@/lib/format';
+import { useReduceMotion } from '@/lib/motion';
 import { BREAKDOWNS, breakdown, type BreakdownKey, type Group, type Trade } from '@/lib/pnl';
 import { Size, Space, usePalette } from '@/lib/theme';
 
@@ -51,7 +52,7 @@ export function Breakdown({ trades }: { trades: Trade[] }) {
 
 function GroupRow({ group: g, share, index }: { group: Group; share: number; index: number }) {
   const p = usePalette();
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const grow = useSharedValue(0);
   // Bars grow from the left in a short cascade when the list appears or the grouping changes.
   useEffect(() => {

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import { create } from 'zustand';
 
 import { useAvatar, useGame, useMood } from '@/lib/avatar';
+import { useReduceMotion } from '@/lib/motion';
 import { usePalette, Space } from '@/lib/theme';
 
 import { COSTUMES } from './costumes';
@@ -36,7 +37,7 @@ function greeting(): string {
  * the device asks to reduce motion.
  */
 export function Intro() {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const [show, setShow] = useState(() => !played && !reduce);
 
   useEffect(() => {
