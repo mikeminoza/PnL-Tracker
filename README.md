@@ -281,7 +281,7 @@ in its place.
 ## Accountability buddies
 
 Pair up with a friend under **Account › Accountability buddies** and keep each other disciplined, without showing each
-other any money.
+other any money, and race each other on a weekly leaderboard.
 
 **What a buddy sees**, and nothing else: your mascot (its name and costume, always with a calm face, since its mood
 follows your P&L), your level and rank, this week's discipline grade from the report card, how many of this week's 3
@@ -290,6 +290,12 @@ tags, notes, the journal, your limits or your email. The Buddies screen shows yo
 
 **Disciplined days**: trading days in a row, counting back from the most recent, that stayed inside your daily loss
 limit (when one is set) and never had 3 losses in a row. Days without trades neither count nor break it.
+
+**Weekly leaderboard**: once a buddy has a card, the Buddies screen ranks you and your buddies for the week. Most of
+the week's 3 challenges done comes first, then the better discipline grade, then the longer disciplined-days streak;
+anyone level on all three shares a place. It starts over every Monday, and a card still on last week counts as nothing
+done yet this week. It ranks discipline only, never money, and uses the same cards, so it shares nothing new
+(`src/lib/leaderboard.ts`).
 
 **Pairing**: each person has one invite code, 8 letters and numbers (no I, L, O or U; a typed O, I or L reads as 0, 1
 or 1), valid for 7 days. **Share invite** sends the code and a `pnltracker://buddy?code=…` link that opens the screen

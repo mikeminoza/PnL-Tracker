@@ -108,9 +108,10 @@ export default function AccountScreen() {
       </Txt>
       <View style={[styles.gutter, styles.actions, { marginTop: 0 }]}>
         <Txt variant="small">
-          Pair up with a friend to keep each other disciplined. You see each other’s level, grade and streak, never P&L.
+          Pair up with a friend to keep each other disciplined, and race on a weekly leaderboard. You see each other’s level,
+          grade and streak, never P&L.
         </Txt>
-        <Button label="Buddies and invite code" kind="secondary" onPress={() => router.push('/buddy')} />
+        <Button label="Buddies and leaderboard" kind="secondary" onPress={() => router.push('/buddy')} />
       </View>
 
       <Txt variant="h3" style={[styles.gutter, styles.sectionHead]}>

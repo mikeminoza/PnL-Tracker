@@ -9,7 +9,7 @@ import { Font, Radius, Size, Space, usePalette, type Palette } from '@/lib/theme
 import { MascotAvatar, tierFor } from './mascot';
 import { Card, Txt } from './ui';
 
-function gradeColor(grade: Grade, p: Palette) {
+export function gradeColor(grade: Grade, p: Palette) {
   return grade === 'A' || grade === 'B' ? p.gain : grade === 'C' ? p.warn : p.loss;
 }
 

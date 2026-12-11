@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BuddyCardView } from '@/components/buddy-card';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { ShareIcon } from '@/components/icons';
+import { BuddyLeaderboard } from '@/components/leaderboard';
 import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { InviteShareCard } from '@/components/share-cards';
 import { ShareSheet, ShareSwitch } from '@/components/share-sheet';
@@ -206,6 +207,7 @@ export default function BuddyScreen() {
 
   const full = (buddies?.length ?? 0) >= MAX_BUDDIES;
 
+
   const addSection = (
     <View style={styles.section}>
       <Txt variant="h3">Add a buddy</Txt>
@@ -255,6 +257,8 @@ export default function BuddyScreen() {
 
         {/* Opened from a friend's invite link: the code is waiting, so put it first. */}
         {linkParam ? addSection : null}
+
+        {buddies ? <BuddyLeaderboard own={ownCard} buddies={buddies} thisWeek={thisWeek} style={styles.section} /> : null}
 
         <View style={styles.section}>
           <View style={styles.sectionHead}>
