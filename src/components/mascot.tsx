@@ -20,7 +20,7 @@ import { useAppInFront, useLiteMotion, useReduceMotion } from '@/lib/motion';
 import { Font } from '@/lib/theme';
 
 import { COSTUMES } from './costumes';
-import { FrameLayer, RECORDS, newFrameCache, recordFrame, type Frame } from './mascot-canvas';
+import { FrameLayer, RECORDS, loadRecorder, newFrameCache, recordFrame, type Frame } from './mascot-canvas';
 import {
   GOLD,
   INNER,
@@ -609,7 +609,15 @@ function recordMove(outfit: Outfit, pose: Pose, face: Face, fps: number): Record
         recording.done = { frames };
         resolve(frames);
       };
-      setTimeout(slice, 0);
+      // Skia loads with the first recording, not with the app.
+      void loadRecorder().then((loaded) => {
+        if (loaded) {
+          setTimeout(slice, 0);
+          return;
+        }
+        recording.done = { frames: null };
+        resolve(null);
+      });
     }),
   };
   recordings.set(key, recording);

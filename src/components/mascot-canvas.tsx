@@ -17,6 +17,9 @@ export type Frame = { readonly recorded: never };
 
 export const newFrameCache = (): PictureCache => ({ paths: new Map(), colors: new Map() });
 
+/** Nothing to load: the web never records. */
+export const loadRecorder = (): Promise<boolean> => Promise.resolve(false);
+
 export function recordFrame(_node: ReactNode, _box: Box, _cache: PictureCache): Frame {
   throw new Error('Moves are not recorded on the web');
 }
