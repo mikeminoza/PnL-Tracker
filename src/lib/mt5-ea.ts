@@ -38,7 +38,7 @@ const TEMPLATE = String.raw`//+-------------------------------------------------
 //| account history and sends closed positions to your journal.       |
 //+------------------------------------------------------------------+
 #property copyright   "Lotling"
-#property version     "2.00"
+#property version     "2.10"
 #property description "Sends closed positions to your Lotling journal. Drag it onto a chart, then type the code it shows into the app. MT5 desktop only. Never trades."
 
 #define PNL_PROJECT_URL "{{PROJECT_URL}}"
@@ -353,6 +353,11 @@ bool BuildTrade(const ulong position, const long login, string &json)
       fees = 0;
    string day = TimeToString(closeTime, TIME_DATE);   // broker server date, e.g. 2026.11.25
    StringReplace(day, ".", "-");
+   // The same moment in UTC, so the journal can date the trade by the trader's own day: the broker's
+   // clock (often GMT+2 or GMT+3) can put an evening trade on the next day. The server's offset from
+   // UTC, rounded to the quarter hour, comes from the terminal's two clocks.
+   long offset   = (long)MathRound((double)(TimeTradeServer() - TimeGMT()) / 900.0) * 900;
+   long closedAt = (long)closeTime - offset;
 
    json = "{\"external_id\":\"mt5:" + IntegerToString(login) + ":" + IntegerToString((long)position) + "\"" +
           ",\"symbol\":\"" + Escape(symbol) + "\"" +
@@ -363,7 +368,8 @@ bool BuildTrade(const ulong position, const long login, string &json)
           ",\"stop_price\":" + DoubleToString(stopLoss, digits) +
           ",\"fees\":" + DoubleToString(fees, 2) +
           ",\"reported_pnl\":" + DoubleToString(net, 2) +
-          ",\"closed_on\":\"" + day + "\"}";
+          ",\"closed_on\":\"" + day + "\"" +
+          ",\"closed_at\":" + IntegerToString(closedAt) + "}";
    return(true);
   }
 

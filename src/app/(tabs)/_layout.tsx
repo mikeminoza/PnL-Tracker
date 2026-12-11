@@ -7,6 +7,7 @@ import { AppState } from 'react-native';
 import { TabBar } from '@/components/tab-bar';
 import { useAuth } from '@/lib/auth';
 import { useTrades } from '@/lib/store';
+import { saveTimeZone } from '@/lib/time-zone';
 import { usePalette } from '@/lib/theme';
 
 const RETRY_EVERY_MS = 30_000;
@@ -21,13 +22,15 @@ export default function TabsLayout() {
   useEffect(() => {
     if (!userId) return;
     const store = useTrades.getState;
-    void store().syncFor(userId);
+    // The account also keeps this device's time zone, which dates MT5 trades by the trader's day.
+    const sync = () => void store().syncFor(userId).then(() => saveTimeZone(userId));
+    sync();
 
     const network = Network.addNetworkStateListener((state) => {
-      if (state.isConnected && state.isInternetReachable !== false) void store().syncFor(userId);
+      if (state.isConnected && state.isInternetReachable !== false) sync();
     });
     const appState = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void store().syncFor(userId);
+      if (state === 'active') sync();
     });
     const retry = setInterval(() => {
       if (store().outbox.length > 0) void store().flush();
