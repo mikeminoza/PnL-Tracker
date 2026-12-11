@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ShareIcon } from '@/components/icons';
 import { PeriodSheet, PeriodStepper } from '@/components/period-picker';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { ReportShareCard } from '@/components/share-cards';
 import { ShareChips, ShareSheet, ShareSwitch } from '@/components/share-sheet';
 import { Button, Card, Glow, Pnl, Rule, Segmented, Txt } from '@/components/ui';
@@ -45,6 +45,7 @@ const KINDS: { key: ReportKind; label: string }[] = [
 export default function ReportScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const params = useLocalSearchParams<{ kind?: string; day?: string }>();
   const trades = useTrades((s) => s.trades);
   const journal = useTrades((s) => s.journal);
@@ -71,7 +72,7 @@ export default function ReportScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: p.paper }]}>
       <Glow />
-      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl }]}>
         <ScreenHeader title="Report card" onClose={close} />
 
         <Segmented options={KINDS} value={unit} onChange={setKind} />
@@ -121,7 +122,10 @@ export default function ReportScreen() {
           </>
         )}
 
-        <Button label="Share report card" icon={<ShareIcon color={p.onAccent} />} onPress={() => setSharing(true)} style={styles.share} />
+        {/* An empty report card isn't worth sending. */}
+        {s.trades > 0 && (
+          <Button label="Share report card" icon={<ShareIcon color={p.onAccent} />} onPress={() => setSharing(true)} style={styles.share} />
+        )}
       </ScrollView>
 
       <ShareSheet
@@ -129,7 +133,7 @@ export default function ReportScreen() {
         onClose={() => setSharing(false)}
         title="Share report card"
         fileName={`lotling-${period.kind}-${period.start}.png`}
-        text={reportText(report)}
+        text={reportText(report, { amounts: shareOptions.amounts })}
         options={s.trades > 0 ? <ShareChoices report={report} /> : undefined}>
         {(width) => <ReportShareCard report={report} look={look} level={level} options={shareOptions} width={width} />}
       </ShareSheet>

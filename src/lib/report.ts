@@ -162,7 +162,8 @@ export function buildReport(all: Trade[], period: ReportPeriod, journal: Record<
 }
 
 /** Plain text for sharing in a message or a notes app. */
-export function reportText(r: Report): string {
+/** The report card as text. Without amounts (the share sheet's switch), no dollar figure appears. */
+export function reportText(r: Report, { amounts = true }: { amounts?: boolean } = {}): string {
   const s = r.summary;
   const unit = r.period.kind;
   const lines = [`Lotling report card, ${r.period.kind === 'week' ? 'week of ' : ''}${formatReportPeriod(r.period)}`];
@@ -170,18 +171,18 @@ export function reportText(r: Report): string {
     lines.push(`No trades closed this ${unit}.`);
     return lines.join('\n');
   }
-  lines.push(
-    `Net P&L: ${formatPnl(s.net)} from ${s.trades} ${s.trades === 1 ? 'trade' : 'trades'}${s.winRate !== null ? ` (${formatPercent(s.winRate)} win rate)` : ''}`,
-  );
-  if (r.previous.trades > 0) lines.push(`Previous ${unit}: ${formatPnl(r.previous.net)}`);
+  const count = `${s.trades} ${s.trades === 1 ? 'trade' : 'trades'}`;
+  const winRate = s.winRate !== null ? ` (${formatPercent(s.winRate)} win rate)` : '';
+  lines.push(amounts ? `Net P&L: ${formatPnl(s.net)} from ${count}${winRate}` : `${count}${winRate}`);
+  if (amounts && r.previous.trades > 0) lines.push(`Previous ${unit}: ${formatPnl(r.previous.net)}`);
   const figures = [
     s.profitFactor !== null ? `Profit factor ${s.profitFactor === Infinity ? 'no losses' : s.profitFactor.toFixed(2)}` : null,
     s.avgR !== null ? `Average ${formatR(s.avgR)}` : null,
-    s.maxDrawdown > 0 ? `Max drawdown ${formatMoney(-s.maxDrawdown)}` : null,
+    amounts && s.maxDrawdown > 0 ? `Max drawdown ${formatMoney(-s.maxDrawdown)}` : null,
   ].filter(Boolean);
   if (figures.length) lines.push(figures.join(' · '));
-  if (r.bestSetup) lines.push(`Best setup: ${r.bestSetup.label}, ${formatPnl(r.bestSetup.net)}`);
-  if (r.costliestMistake) lines.push(`Costliest mistake: ${r.costliestMistake.label}, ${formatPnl(r.costliestMistake.net)}`);
+  if (r.bestSetup) lines.push(`Best setup: ${r.bestSetup.label}${amounts ? `, ${formatPnl(r.bestSetup.net)}` : ''}`);
+  if (r.costliestMistake) lines.push(`Costliest mistake: ${r.costliestMistake.label}${amounts ? `, ${formatPnl(r.costliestMistake.net)}` : ''}`);
   if (r.grade && r.score !== null) {
     lines.push(`Discipline: ${r.grade} (${formatPercent(r.score)})`);
     for (const c of r.checks) if (c.of > 0) lines.push(`  · ${c.label}: ${c.hit} of ${c.of}`);
