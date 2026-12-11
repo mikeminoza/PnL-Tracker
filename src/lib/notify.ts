@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
@@ -41,6 +42,24 @@ export async function askNotificationPermission(): Promise<boolean> {
     return (await Notifications.requestPermissionsAsync()).granted;
   } catch {
     return false;
+  }
+}
+
+const OFFERED_KEY = 'pnl-tracker/notifications-offered';
+
+/**
+ * Asks for notifications the first time a trade is logged on this phone, once. Goal and limit alerts
+ * otherwise only ask when the limits are saved here, so a second phone (which gets the limits by
+ * sync) and anyone without limits (the losing-streak alert needs none) would never get one.
+ */
+export async function offerNotifications() {
+  if (Platform.OS === 'web') return;
+  try {
+    if (await AsyncStorage.getItem(OFFERED_KEY)) return;
+    await AsyncStorage.setItem(OFFERED_KEY, '1');
+    await askNotificationPermission();
+  } catch {
+    // Not worth interrupting the trade being saved.
   }
 }
 

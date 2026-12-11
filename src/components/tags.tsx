@@ -70,6 +70,7 @@ export function TagInput({
   suggestions,
   placeholder,
   accessibilityLabel,
+  onTyping,
 }: {
   kind: TagKind;
   value: string[];
@@ -77,9 +78,15 @@ export function TagInput({
   suggestions: string[];
   placeholder: string;
   accessibilityLabel: string;
+  /** What's typed but not yet a tag, so a form can keep it when saved straight away. */
+  onTyping?: (text: string) => void;
 }) {
   const color = useTagColor(kind);
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState('');
+  const setText = (v: string) => {
+    setTextState(v);
+    onTyping?.(v);
+  };
 
   const commit = (raw: string) => {
     const next = addTag(value, raw);
@@ -103,6 +110,7 @@ export function TagInput({
               accessibilityRole="button"
               accessibilityLabel={`Remove ${tag}`}
               onPress={() => onChange(value.filter((t) => t !== tag))}
+              hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
               style={[styles.chip, { backgroundColor: alpha(color, 0.16), borderWidth: 1, borderColor: alpha(color, 0.35) }]}>
               <Text style={[styles.chipText, { color }]}>{tag}</Text>
               <CloseIcon color={color} size={14} strokeWidth={2.5} />
@@ -136,6 +144,7 @@ export function TagInput({
               accessibilityRole="button"
               accessibilityLabel={`Add ${s}`}
               onPress={() => commit(s)}
+              hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
               style={({ pressed }) => [
                 styles.chip,
                 { borderWidth: 1, borderColor: alpha(color, 0.4), backgroundColor: pressed ? alpha(color, 0.15) : 'transparent' },
@@ -156,7 +165,9 @@ const styles = StyleSheet.create({
   chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    columnGap: 6,
+    // Room between rows for each chip's taller touch area.
+    rowGap: 10,
   },
   chip: {
     flexDirection: 'row',

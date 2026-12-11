@@ -1,6 +1,6 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
+import { InputAccessoryView, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { clockTime, cooldownReason, useNow } from '@/components/cooldown-card';
@@ -9,11 +9,14 @@ import { ChevronIcon, CloseIcon, WarningIcon } from '@/components/icons';
 import { TagInput } from '@/components/tags';
 import { Button, Pnl, Segmented, Txt } from '@/components/ui';
 import { useCooldown } from '@/lib/avatar';
+import { sameItems } from '@/lib/chunks';
 import { COOLDOWN_TAG, timeLeft } from '@/lib/cooldown';
 import { addDays, formatDay, isValidKey, todayKey, type DateKey } from '@/lib/dates';
-import { formatMoney, formatPnl, formatR, parseNumber } from '@/lib/format';
+import { formatMoney, formatPnl, formatR, parseNumber, plainNumber } from '@/lib/format';
+import { offerNotifications } from '@/lib/notify';
 import {
   TILT_LOSSES,
+  addTag,
   dayNet,
   grossPnl,
   lossStreakOn,
@@ -27,6 +30,31 @@ import {
 } from '@/lib/pnl';
 import { useTrades, type Settings } from '@/lib/store';
 import { Font, Radius, Size, Space, alpha, usePalette } from '@/lib/theme';
+
+/**
+ * An edit saves only the fields changed in the form. The rest take the trade as it is now, which a sync
+ * may have changed while the form was open (tags added on another device, say), rather than the copy
+ * the form opened with.
+ */
+/** Whether the form differs from how it opened. */
+function formChanged(form: FormState, initial: FormState): boolean {
+  return (Object.keys(initial) as (keyof FormState)[]).some((key) => {
+    const before = initial[key];
+    const now = form[key];
+    return Array.isArray(before) && Array.isArray(now) ? !sameItems(before, now) : before !== now;
+  });
+}
+
+function keepNewer(input: TradeInput, form: FormState, initial: FormState, latest: Trade): TradeInput {
+  const merged: TradeInput = { ...input };
+  for (const key of Object.keys(initial) as (keyof FormState)[]) {
+    const before = initial[key];
+    const now = form[key];
+    const changed = Array.isArray(before) && Array.isArray(now) ? !sameItems(before, now) : before !== now;
+    if (!changed) Object.assign(merged, { [key]: latest[key] });
+  }
+  return merged;
+}
 
 type FormState = {
   symbol: string;
@@ -50,7 +78,10 @@ function close() {
   else router.replace('/');
 }
 
-const numText = (n: number | null) => (n === null || n === 0 ? '' : String(n));
+/** The bar above the iOS number pad, which has no return key to move to the next field. */
+const NUMBER_BAR = 'trade-number-bar';
+
+const numText = (n: number | null) => (n === null || n === 0 ? '' : plainNumber(n));
 
 /** The sizing fields a new trade copies from the last trade in its symbol, until the person types in one. */
 type Sizing = 'quantity' | 'multiplier' | 'fees';
@@ -58,7 +89,7 @@ const SIZING: Sizing[] = ['quantity', 'multiplier', 'fees'];
 const BLANK_SIZING: Record<Sizing, string> = { quantity: '', multiplier: '1', fees: '' };
 const SIZING_NAMES: Record<Sizing, string> = { quantity: 'size', multiplier: 'multiplier', fees: 'fees' };
 
-const sizingText = (t: Trade, key: Sizing) => (key === 'fees' ? numText(t.fees) : String(t[key]));
+const sizingText = (t: Trade, key: Sizing) => (key === 'fees' ? numText(t.fees) : plainNumber(t[key]));
 
 /**
  * The latest trade in this symbol whose size can be reused. Broker-reported trades are skipped: their
@@ -149,7 +180,14 @@ export default function TradeScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string; date?: string; details?: string }>();
   const trades = useTrades((s) => s.trades);
-  const existing = params.id ? trades.find((t) => t.id === params.id) : undefined;
+  // Closing with changes asks first (the X, swiping the sheet down, Android's back). Saving and
+  // deleting turn it off on the way out.
+  const [leaving, setLeaving] = useState(false);
+  const found = params.id ? trades.find((t) => t.id === params.id) : undefined;
+  const [kept, setKept] = useState(found);
+  if (found && found !== kept) setKept(found);
+  // Deleted here, the trade stays on screen while the sheet closes rather than flashing "Trade not found".
+  const existing = found ?? (leaving ? kept : undefined);
   const addTrade = useTrades((s) => s.addTrade);
   const updateTrade = useTrades((s) => s.updateTrade);
   const deleteTrade = useTrades((s) => s.deleteTrade);
@@ -161,15 +199,16 @@ export default function TradeScreen() {
   // A trade logged for today during a cooldown starts with the cooldown tag; the person can take it off.
   const [prefilled] = useState(() => !existing && !!cooldown && startDate === today);
 
-  const [form, setForm] = useState<FormState>(() =>
+  // The form as it opened, to tell what was changed here (see save).
+  const [initialForm] = useState<FormState>(() =>
     existing
       ? {
           symbol: existing.symbol,
           side: existing.side,
-          quantity: String(existing.quantity),
-          multiplier: String(existing.multiplier),
-          entryPrice: String(existing.entryPrice),
-          exitPrice: String(existing.exitPrice),
+          quantity: plainNumber(existing.quantity),
+          multiplier: plainNumber(existing.multiplier),
+          entryPrice: plainNumber(existing.entryPrice),
+          exitPrice: plainNumber(existing.exitPrice),
           stopPrice: numText(existing.stopPrice),
           fees: numText(existing.fees),
           date: existing.date,
@@ -192,6 +231,26 @@ export default function TradeScreen() {
           mistakes: prefilled ? [COOLDOWN_TAG] : [],
         },
   );
+  const [form, setForm] = useState<FormState>(initialForm);
+  // Tag text typed but not yet added (no return or comma): saving keeps it rather than dropping it.
+  const typedTags = useRef({ setups: '', mistakes: '' });
+  const dirty = !leaving && formChanged(form, initialForm);
+  const allowLeaving = usePreventRemove(dirty, ({ repeat }) =>
+    confirmAction({
+      title: 'Discard changes?',
+      message: params.id ? 'Your changes to this trade won’t be saved.' : 'This trade won’t be saved.',
+      confirmLabel: 'Discard',
+      onConfirm: () => {
+        setLeaving(true);
+        repeat();
+      },
+    }),
+  );
+  const leave = () => {
+    setLeaving(true);
+    allowLeaving();
+    close();
+  };
   const [showErrors, setShowErrors] = useState(false);
   // The quick log shows what's typed every time. The rest stays folded away unless the trade already uses it;
   // an MT5 trade opens with it out, since tags and a note are most of what can change there. The review's
@@ -214,6 +273,14 @@ export default function TradeScreen() {
   const exitRef = useRef<TextInputInstance>(null);
   const quantityRef = useRef<TextInputInstance>(null);
   const stopRef = useRef<TextInputInstance>(null);
+  // The number field being typed in, for the iOS number pad's Next button.
+  const [numberField, setNumberField] = useState<'entry' | 'exit' | 'quantity' | 'stop' | null>(null);
+  const nextField = () => {
+    const next = { entry: exitRef, exit: quantityRef, quantity: stopRef, stop: null }[numberField ?? 'stop'];
+    if (next) next.current?.focus();
+    else Keyboard.dismiss();
+  };
+  const numberBar = Platform.OS === 'ios' ? NUMBER_BAR : undefined;
   const settings = useTrades((s) => s.settings);
   const [tiltDismissed, setTiltDismissed] = useState(false);
   // Worked out from the trades already saved, so it describes the day before this one is added.
@@ -273,9 +340,13 @@ export default function TradeScreen() {
       if (errors.multiplier || errors.fees) setOpen(true);
       return;
     }
-    if (isEdit && existing) updateTrade(existing.id, input);
-    else addTrade(input);
-    close();
+    const typed = typedTags.current;
+    const final = { ...form, setups: addTag(form.setups, typed.setups), mistakes: addTag(form.mistakes, typed.mistakes) };
+    const withTags = { ...input, setups: final.setups, mistakes: final.mistakes };
+    if (isEdit && existing) updateTrade(existing.id, keepNewer(withTags, final, initialForm, existing));
+    else addTrade(withTags);
+    leave();
+    if (!isEdit) void offerNotifications();
   };
 
   const remove = () =>
@@ -285,8 +356,8 @@ export default function TradeScreen() {
       confirmLabel: 'Delete trade',
       onConfirm: () => {
         if (!existing) return;
+        leave();
         deleteTrade(existing.id);
-        close();
       },
     });
 
@@ -366,6 +437,8 @@ export default function TradeScreen() {
           <Field label="Entry price" error={visibleErrors.entryPrice} style={styles.flex}>
             <Input
               ref={entryRef}
+              inputAccessoryViewID={numberBar}
+              onFocus={() => setNumberField('entry')}
               value={form.entryPrice}
               onChangeText={set('entryPrice')}
               accessibilityLabel="Entry price"
@@ -381,6 +454,8 @@ export default function TradeScreen() {
           <Field label="Exit price" error={visibleErrors.exitPrice} style={styles.flex}>
             <Input
               ref={exitRef}
+              inputAccessoryViewID={numberBar}
+              onFocus={() => setNumberField('exit')}
               value={form.exitPrice}
               onChangeText={set('exitPrice')}
               accessibilityLabel="Exit price"
@@ -399,6 +474,8 @@ export default function TradeScreen() {
           <Field label={locked ? 'Volume (lots)' : 'Quantity'} error={visibleErrors.quantity} style={styles.flex}>
             <Input
               ref={quantityRef}
+              inputAccessoryViewID={numberBar}
+              onFocus={() => setNumberField('quantity')}
               value={form.quantity}
               onChangeText={setSizing('quantity')}
               accessibilityLabel="Quantity"
@@ -414,6 +491,8 @@ export default function TradeScreen() {
           <Field label="Stop loss" hint="For R" error={visibleErrors.stopPrice ?? (form.stopPrice ? errors.stopPrice : undefined)} style={styles.flex}>
             <Input
               ref={stopRef}
+              inputAccessoryViewID={numberBar}
+              onFocus={() => setNumberField('stop')}
               value={form.stopPrice}
               onChangeText={set('stopPrice')}
               accessibilityLabel="Stop loss price"
@@ -460,6 +539,7 @@ export default function TradeScreen() {
                 kind="setup"
                 value={form.setups}
                 onChange={set('setups')}
+                onTyping={(t) => (typedTags.current.setups = t)}
                 suggestions={setupSuggestions}
                 placeholder="e.g. Breakout, VWAP reclaim"
                 accessibilityLabel="Add a setup tag"
@@ -471,6 +551,7 @@ export default function TradeScreen() {
                 kind="mistake"
                 value={form.mistakes}
                 onChange={set('mistakes')}
+                onTyping={(t) => (typedTags.current.mistakes = t)}
                 suggestions={mistakeSuggestions}
                 placeholder="e.g. Chased, Moved stop"
                 accessibilityLabel="Add a mistake tag"
@@ -495,6 +576,17 @@ export default function TradeScreen() {
         <Button label={isEdit ? 'Save changes' : 'Save trade'} onPress={save} />
         {isEdit && existing && <Button label="Delete trade" kind="danger" onPress={remove} />}
       </ScrollView>
+      {Platform.OS === 'ios' && (
+        <InputAccessoryView nativeID={NUMBER_BAR}>
+          <View style={[styles.keyboardBar, { backgroundColor: p.surface, borderTopColor: p.rule }]}>
+            <Pressable accessibilityRole="button" onPress={nextField} hitSlop={8} style={styles.keyboardBarButton}>
+              <Txt variant="bodyStrong" style={{ color: p.accent }}>
+                {numberField === 'stop' ? 'Done' : 'Next'}
+              </Txt>
+            </Pressable>
+          </View>
+        </InputAccessoryView>
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -658,6 +750,16 @@ const styles = StyleSheet.create({
   pair: {
     flexDirection: 'row',
     gap: Space.md,
+  },
+  keyboardBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: Space.lg,
+  },
+  keyboardBarButton: {
+    minHeight: 44,
+    justifyContent: 'center',
   },
   flex: {
     flex: 1,
