@@ -319,7 +319,9 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
 - If the server refuses a change (for example a value it doesn't accept), that change is dropped from the outbox and
   shown in the strip. Missing tables or columns are treated as "try again later", so nothing is lost before a
   migration has been run.
-- Signing out clears the device copy. If changes haven't uploaded yet, the app asks first.
+- Signing out clears the device copy. If changes haven't uploaded yet, the app asks first. Signing out only signs out
+  that device, and a session that ends some other way (expired, or ended elsewhere) keeps the device copy and any waiting
+  changes for when the same account signs back in.
 
 ## Set up Supabase
 
@@ -333,6 +335,8 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
       [Accountability buddies](#accountability-buddies)
    5. `20261204000000_mt5_pairing.sql`: connecting the MT5 EA with a code from its chart. See
       [MetaTrader 5](#metatrader-5)
+   6. `20261210000000_trader_time_zone.sql`: dates MT5 trades by the trader's own day instead of the broker
+      server's. The app saves the phone's time zone on the account; the EA (2.10 and later) sends close times in UTC
 3. Copy `.env.example` to `.env.local` and fill in the project URL and **publishable key** from **Connect**. Never
    put the secret key in the app.
 4. Under **Authentication > URL Configuration**:
@@ -345,8 +349,9 @@ The app keeps a copy on the device, plus an **outbox** of changes not yet confir
 6. Supabase's built-in email sender only sends a few emails per hour, and only to members of your Supabase
    organization. Add your own SMTP provider under **Authentication > Emails > SMTP Settings** before real users need
    confirmation and reset emails.
-7. Give the emails the app's look: under **Authentication > Emails > Templates**, paste each file from
-   `supabase/templates/` into its template, with these subjects:
+7. Give the emails the app's look: once custom SMTP is set up (step 6; the dashboard won't let you edit templates
+   before that), paste each file from `supabase/templates/` into its template under
+   **Authentication > Emails > Templates**, with these subjects:
 
    | Template | File | Subject |
    | --- | --- | --- |
