@@ -1,7 +1,9 @@
 import type { Widget } from 'expo-widgets';
 import { AppState, Platform } from 'react-native';
 
+import { useAuth } from '@/lib/auth';
 import { useAvatar } from '@/lib/avatar';
+import { DEFAULT_LOOK } from '@/lib/game';
 import { useLock } from '@/lib/lock';
 import { useTrades } from '@/lib/store';
 
@@ -31,11 +33,16 @@ async function publish() {
   const target = await loadWidget();
   if (!target) return;
   const { trades, journal, settings, ownerId, hydrated } = useTrades.getState();
-  if (!hydrated) return;
-  const name = useAvatar.getState().look.name;
+  const { session, ready } = useAuth.getState();
+  if (!hydrated || !ready) return;
+  // Signed out, or the session ended by itself (the device copy is kept for signing back in): nothing
+  // of that account stays on the home screen, not even the mascot's name.
+  const signedIn = !!ownerId && session?.user.id === ownerId;
+  const name = signedIn ? useAvatar.getState().look.name : DEFAULT_LOOK.name;
   const hidden = useLock.getState().enabled;
-  // Signed out: nothing of the last account stays on the home screen.
-  const entries = todayTimeline(ownerId ? trades : [], ownerId ? journal : {}, settings, name, hidden, Date.now());
+  const entries = signedIn
+    ? todayTimeline(trades, journal, settings, name, hidden, Date.now())
+    : todayTimeline([], {}, { dailyGoal: null, dailyLossLimit: null }, name, hidden, Date.now());
   const print = fingerprint(entries);
   if (print === last) return;
   try {
@@ -63,6 +70,9 @@ export function startWidgetPublisher(): () => void {
     }),
     useLock.subscribe((s, prev) => {
       if (s.enabled !== prev.enabled) schedule();
+    }),
+    useAuth.subscribe((s, prev) => {
+      if (s.session?.user.id !== prev.session?.user.id || s.ready !== prev.ready) schedule();
     }),
   ];
   const appState = AppState.addEventListener('change', (state) => {

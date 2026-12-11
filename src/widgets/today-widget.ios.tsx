@@ -42,7 +42,13 @@ function TodayWidget(props: TodayWidgetProps, environment: WidgetEnvironment) {
   // Lock Screen. The system tints these, so they lean on weight and shape rather than colour.
   const lockScreen = [containerBackground('clear', 'widget'), link];
   if (family === 'accessoryInline') {
-    return <Text modifiers={lockScreen}>{props.hidden ? props.name : props.trades === 'No trades yet' ? 'No trades yet today' : `${props.net} today`}</Text>;
+    const money = !props.hidden && props.trades !== 'No trades yet';
+    // Redacted while the phone is locked, like the other Lock Screen figures.
+    return (
+      <Text modifiers={money ? [...lockScreen, privacySensitive()] : lockScreen}>
+        {props.hidden ? props.name : money ? `${props.net} today` : 'No trades yet today'}
+      </Text>
+    );
   }
   if (family === 'accessoryCircular') {
     if (props.used >= 0 && !props.hidden) {
@@ -74,7 +80,13 @@ function TodayWidget(props: TodayWidgetProps, environment: WidgetEnvironment) {
         <Text modifiers={[font({ size: 22, weight: 'bold', design: 'rounded' }), monospacedDigit(), lineLimit(1), minimumScaleFactor(0.6), privacySensitive()]}>
           {props.hidden ? 'Locked' : props.net}
         </Text>
-        <Text modifiers={[font({ size: 12 }), lineLimit(1)]}>
+        {/* "$280.00 to your limit" is money too, so it's redacted while locked. */}
+        <Text
+          modifiers={
+            !props.hidden && !props.cooldownLine && !props.nudge && props.room
+              ? [font({ size: 12 }), lineLimit(1), privacySensitive()]
+              : [font({ size: 12 }), lineLimit(1)]
+          }>
           {props.hidden ? 'Open the app to see today' : props.cooldownLine || props.nudge || props.room || props.mood}
         </Text>
       </VStack>
