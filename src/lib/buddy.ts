@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { useAuth } from './auth';
 import { useAvatar, useGame } from './avatar';
@@ -136,9 +136,16 @@ export function formatCode(code: string): string {
   return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
-/** Opens the buddy screen with the code filled in (in an installed build of the app). */
+/**
+ * Opens the buddy screen with the code filled in. A web address when the site is known (the web app,
+ * or EXPO_PUBLIC_SITE_URL in the phone apps): most messengers only make web addresses tappable, and
+ * a friend without the app can use it in the browser. Otherwise the app's own link, which only works
+ * where the app is installed.
+ */
 export function inviteLink(code: string): string {
-  return `pnltracker://buddy?code=${encodeURIComponent(code)}`;
+  const site = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : process.env.EXPO_PUBLIC_SITE_URL;
+  const query = `buddy?code=${encodeURIComponent(code)}`;
+  return site ? `${site.replace(/\/+$/, '')}/${query}` : `pnltracker://${query}`;
 }
 
 export function inviteMessage(code: string): string {
@@ -357,10 +364,15 @@ export function useOwnCard(): BuddyCard {
  * on failure; the next change (or coming back to the app) tries again. Does nothing while signed
  * out, before this user's data has loaded, or without Supabase.
  */
+/** When the app started: a card goes up only from data downloaded since. */
+const startedAt = Date.now();
+
 export function useBuddyPublisher() {
   const userId = useAuth((s) => s.session?.user.id ?? null);
   const dataOwner = useTrades((s) => s.ownerId);
-  const loaded = useTrades((s) => s.status === 'ready');
+  // Downloaded in this run, not just the copy kept on the phone: a phone left unused for weeks would
+  // otherwise put up its old streak and level before the download corrects them.
+  const loaded = useTrades((s) => s.status === 'ready' && s.syncState !== 'syncing' && (s.lastSyncedAt ?? 0) >= startedAt);
   const lookOwner = useAvatar((s) => s.ownerId);
   const card = useOwnCard();
 

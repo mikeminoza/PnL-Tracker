@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BuddyCardView } from '@/components/buddy-card';
 import { Field, Input, Notice, confirmAction } from '@/components/form';
 import { ShareIcon } from '@/components/icons';
-import { ScreenHeader } from '@/components/screen-header';
+import { ScreenHeader, useSheetTop } from '@/components/screen-header';
 import { InviteShareCard } from '@/components/share-cards';
 import { ShareSheet, ShareSwitch } from '@/components/share-sheet';
 import { Button, Card, Glow, PressableScale, Txt } from '@/components/ui';
@@ -65,7 +65,10 @@ function useNow(): number {
 export default function BuddyScreen() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ code?: string }>();
+  const sheetTop = useSheetTop();
+  const params = useLocalSearchParams<{ code?: string | string[] }>();
+  // A link can repeat the parameter (…?code=A&code=B): the first one counts.
+  const linkParam = Array.isArray(params.code) ? params.code[0] : params.code;
   const now = useNow();
   const thisWeek = weekStart(toKey(new Date(now)));
   const ownCard = useOwnCard();
@@ -81,16 +84,16 @@ export default function BuddyScreen() {
   const [listError, setListError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const [entry, setEntry] = useState(() => fromLink(params.code));
+  const [entry, setEntry] = useState(() => fromLink(linkParam));
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   // Opening another invite link while this screen is up fills in its code.
-  const [linkCode, setLinkCode] = useState(params.code);
-  if (params.code !== linkCode) {
-    setLinkCode(params.code);
-    if (params.code) {
-      setEntry(fromLink(params.code));
+  const [linkCode, setLinkCode] = useState(linkParam);
+  if (linkParam !== linkCode) {
+    setLinkCode(linkParam);
+    if (linkParam) {
+      setEntry(fromLink(linkParam));
       setAddError(null);
       setAdded(null);
     }
@@ -241,8 +244,9 @@ export default function BuddyScreen() {
       <Glow />
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={p.muted} colors={[p.accent]} />}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + Space.lg, paddingBottom: insets.bottom + Space.xxl }]}>
+        contentContainerStyle={[styles.content, { paddingTop: sheetTop, paddingBottom: insets.bottom + Space.xxl }]}>
         <ScreenHeader title="Buddies" onClose={close} />
         <Txt variant="body" color={p.muted}>
           Pair up with a friend and keep each other disciplined. Buddies see your mascot, level, this week’s discipline grade,
@@ -250,7 +254,7 @@ export default function BuddyScreen() {
         </Txt>
 
         {/* Opened from a friend's invite link: the code is waiting, so put it first. */}
-        {params.code ? addSection : null}
+        {linkParam ? addSection : null}
 
         <View style={styles.section}>
           <View style={styles.sectionHead}>
@@ -287,7 +291,7 @@ export default function BuddyScreen() {
                 <Card style={styles.empty}>
                   <Txt variant="bodyStrong">No buddies yet</Txt>
                   <Txt variant="small">
-                    Share your invite code with a friend who trades, or type theirs {params.code ? 'above' : 'below'}. You’ll each see
+                    Share your invite code with a friend who trades, or type theirs {linkParam ? 'above' : 'below'}. You’ll each see
                     the other’s card here.
                   </Txt>
                 </Card>
@@ -300,7 +304,7 @@ export default function BuddyScreen() {
           )}
         </View>
 
-        {params.code ? null : addSection}
+        {linkParam ? null : addSection}
 
         <View style={styles.section}>
           <Txt variant="h3">Your invite code</Txt>
