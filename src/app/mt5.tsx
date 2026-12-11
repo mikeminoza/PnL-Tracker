@@ -98,7 +98,9 @@ export default function Mt5Screen() {
     }
   };
 
+  // The share sheet where there is one (phones, and browsers with Web Share); elsewhere the link is copied.
   const shareLink = async (url: string) => {
+    setLinkNotice(null);
     try {
       await Share.share({ message: url, title: 'Lotling EA for MetaTrader 5' });
     } catch {
@@ -177,16 +179,22 @@ export default function Mt5Screen() {
       </View>
 
       <Step n={1} title="Download the EA">
-        {downloadUrl && Platform.OS === 'web' ? (
+        {downloadUrl ? (
           <>
-            <Txt variant="small">{EA_BINARY_NAME} is ready to use, with nothing to compile.</Txt>
-            <Button label={`Download ${EA_BINARY_NAME}`} onPress={() => downloadFromSite(downloadUrl)} />
-          </>
-        ) : downloadUrl ? (
-          <>
-            <Txt variant="small">Open this address on the computer that runs MT5 to download {EA_BINARY_NAME}:</Txt>
-            <CopyBox value={downloadUrl} label="download address" />
-            <Button label="Share the link" kind="secondary" onPress={() => void shareLink(downloadUrl)} />
+            {Platform.OS === 'web' ? (
+              <>
+                <Txt variant="small">{EA_BINARY_NAME} is ready to use, with nothing to compile.</Txt>
+                <Button label={`Download ${EA_BINARY_NAME}`} onPress={() => downloadFromSite(downloadUrl)} />
+                <Txt variant="small">Not on the computer that runs MT5? Copy the link or send it there, then open it on that computer:</Txt>
+              </>
+            ) : (
+              <Txt variant="small">
+                Copy the link or send it to the computer that runs MT5 (by email or chat, for example), then open it there to download{' '}
+                {EA_BINARY_NAME}:
+              </Txt>
+            )}
+            <CopyBox value={downloadUrl} label="download link" />
+            <Button label="Send the link" kind="secondary" onPress={() => void shareLink(downloadUrl)} />
             <Notice message={linkNotice} tone="info" />
           </>
         ) : (
