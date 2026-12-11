@@ -45,7 +45,11 @@ export type Op =
   /** New trades that carry an MT5 id: added only if that position isn't in the account yet. */
   | { id: string; kind: 'trades.import'; trades: Trade[] }
   | { id: string; kind: 'trades.delete'; ids: string[] }
-  | { id: string; kind: 'trades.deleteAll' }
+  /**
+   * Every trade made up to `at` (ms). Queued offline, it mustn't take trades that arrive before it
+   * uploads (from MT5 or another device); `at` is missing from ops queued before it was added.
+   */
+  | { id: string; kind: 'trades.deleteAll'; at?: number }
   | { id: string; kind: 'journal.put'; entry: JournalEntry }
   | { id: string; kind: 'settings.put'; settings: Settings };
 
@@ -118,7 +122,7 @@ function applyOp(d: Data, op: Op): Data {
       return { ...d, trades: d.trades.filter((t) => !ids.has(t.id)) };
     }
     case 'trades.deleteAll':
-      return { ...d, trades: [] };
+      return { ...d, trades: op.at === undefined ? [] : d.trades.filter((t) => t.createdAt > op.at!) };
     case 'journal.put': {
       const journal = { ...d.journal };
       if (op.entry.plan || op.entry.review) journal[op.entry.day] = op.entry;
@@ -128,6 +132,38 @@ function applyOp(d: Data, op: Op): Data {
     case 'settings.put':
       return { ...d, settings: op.settings };
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saving the outbox
+
+/** An op as saved: the trades it carries that are also in the trade list are saved as their ids. */
+type SavedOp = Op & { tradeIds?: string[] };
+
+/**
+ * The trades a change carries are already saved with the trade list, a month to a key; saving them
+ * again inside the outbox would put a big import's every trade in one value, past what Android can
+ * read back. So they're saved as ids, and filled in from the list when loaded (with the trade as it
+ * is by then: uploading a later version first changes nothing). Trades no longer in the list (deleted
+ * since) are kept whole.
+ */
+function compactOutbox(outbox: Op[], trades: Trade[]): SavedOp[] {
+  if (!outbox.some((op) => op.kind === 'trades.put' || op.kind === 'trades.import')) return outbox;
+  const listed = new Set(trades.map((t) => t.id));
+  return outbox.map((op) => {
+    if (op.kind !== 'trades.put' && op.kind !== 'trades.import') return op;
+    return { ...op, trades: op.trades.filter((t) => !listed.has(t.id)), tradeIds: op.trades.filter((t) => listed.has(t.id)).map((t) => t.id) };
+  });
+}
+
+function expandOutbox(saved: SavedOp[], trades: Trade[]): Op[] {
+  if (!saved.some((op) => op.tradeIds)) return saved;
+  const byId = new Map(trades.map((t) => [t.id, t]));
+  return saved.map(({ tradeIds, ...op }) => {
+    if (!tradeIds || (op.kind !== 'trades.put' && op.kind !== 'trades.import')) return op as Op;
+    const found = tradeIds.map((id) => byId.get(id)).filter((t): t is Trade => !!t);
+    return { ...op, trades: [...found, ...op.trades] };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -228,6 +264,22 @@ function shouldRetry(status: number, error: DbError): boolean {
   return /fetch|network|timeout|load failed/i.test(error.message);
 }
 
+/**
+ * Whether Supabase holds a working session for this account. Offline with an expired session it
+ * holds none, and requests would go out as nobody: reads would come back empty (and replace the
+ * copy on this device) and deletes would do nothing, so nothing is sent until it does.
+ */
+async function signedInAs(userId: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    return !error && data.session?.user.id === userId;
+  } catch {
+    return false;
+  }
+}
+
+export const NOT_SIGNED_IN = 'Can’t reach the server. Check your connection and try again.';
+
 async function runOp(op: Op, userId: string): Promise<{ error: DbError | null; status: number }> {
   switch (op.kind) {
     case 'trades.put': {
@@ -251,9 +303,13 @@ async function runOp(op: Op, userId: string): Promise<{ error: DbError | null; s
     }
     case 'trades.delete':
       return supabase.from('trades').delete().in('id', op.ids);
-    case 'trades.deleteAll':
-      return supabase.from('trades').delete().eq('user_id', userId);
+    case 'trades.deleteAll': {
+      const all = supabase.from('trades').delete().eq('user_id', userId);
+      return op.at === undefined ? all : all.lte('created_at', new Date(op.at).toISOString());
+    }
     case 'journal.put':
+      // A day with both notes cleared is deleted, so it doesn't come back as an empty entry.
+      if (!op.entry.plan && !op.entry.review) return supabase.from('journal_entries').delete().eq('user_id', userId).eq('day', op.entry.day);
       return supabase
         .from('journal_entries')
         .upsert({ user_id: userId, day: op.entry.day, plan: op.entry.plan, review: op.entry.review }, { onConflict: 'user_id,day' });
@@ -346,7 +402,8 @@ async function downloadAll(): Promise<Download> {
     const res = await query;
     if (res.error) throw new RequestError(res.error, res.status);
     const rows = res.data as JournalRow[];
-    for (const r of rows) journal[r.day] = fromJournalRow(r);
+    // Days cleared before clearing deleted them were kept as empty rows: they're no entry.
+    for (const r of rows) if (r.plan || r.review) journal[r.day] = fromJournalRow(r);
     journalMark = newestChange(rows, journalMark);
     if (rows.length < PAGE) break;
     after = rows[rows.length - 1].day;
@@ -367,10 +424,13 @@ async function downloadChanges(base: Data, mark: SyncMark): Promise<Download | n
     supabase.from('trades').select(`${TRADE_COLUMNS}, updated_at`).gt('updated_at', since(mark.trades)).order('updated_at').limit(PAGE),
     supabase.from('trades').select('id', { count: 'exact', head: true }),
     supabase.from('journal_entries').select('day, plan, review, updated_at').gt('updated_at', since(mark.journal)).order('updated_at').limit(PAGE),
-    supabase.from('journal_entries').select('day', { count: 'exact', head: true }),
+    // Counts only days with notes, as the device keeps them.
+    supabase.from('journal_entries').select('day', { count: 'exact', head: true }).or('plan.neq.,review.neq.'),
     downloadSettings(),
   ]);
-  for (const res of [changedTrades, tradeCount, changedDays, dayCount]) if (res.error) throw new RequestError(res.error, res.status);
+  for (const res of [changedTrades, tradeCount, changedDays]) if (res.error) throw new RequestError(res.error, res.status);
+  // The day count's filter is the newest part of this check: should the server refuse it, download everything instead.
+  if (dayCount.error) return null;
   const tradeRows = changedTrades.data as TradeRow[];
   const dayRows = changedDays.data as JournalRow[];
   if (tradeRows.length >= PAGE || dayRows.length >= PAGE) return null;
@@ -390,7 +450,10 @@ async function downloadChanges(base: Data, mark: SyncMark): Promise<Download | n
   let journal = base.journal;
   if (dayRows.length > 0) {
     journal = { ...base.journal };
-    for (const r of dayRows) journal[r.day] = fromJournalRow(r);
+    for (const r of dayRows) {
+      if (r.plan || r.review) journal[r.day] = fromJournalRow(r);
+      else delete journal[r.day];
+    }
     // In day order, as a full download gives them.
     journal = Object.fromEntries(Object.entries(journal).sort(([a], [b]) => (a < b ? -1 : 1)));
   }
@@ -690,6 +753,13 @@ export const useTrades = create<TradeState>()(
         set({ syncState: 'syncing' });
         while (get().outbox.length > 0) {
           if (get().ownerId !== userId) return;
+          // Checked before every change, not once: the session can end partway through a long queue,
+          // and a delete sent as nobody "succeeds" without deleting anything, and would be dropped.
+          if (!(await signedInAs(userId))) {
+            if (get().ownerId === userId) set({ syncState: 'offline', syncMessage: NOT_SIGNED_IN });
+            return;
+          }
+          if (get().ownerId !== userId) return;
           const op = get().outbox[0];
           let res: { error: DbError | null; status: number };
           try {
@@ -718,12 +788,12 @@ export const useTrades = create<TradeState>()(
       }
 
       /** Applies a change on the device, queues it for the server and starts uploading. */
-      function commit(input: OpInput) {
+      function commit(input: OpInput, { alerts = true }: { alerts?: boolean } = {}) {
         const op = { ...input, id: Crypto.randomUUID() } as Op;
         const before = get();
         const next = applyOp({ trades: before.trades, journal: before.journal, settings: before.settings }, op);
         set({ ...next, outbox: [...before.outbox, op] });
-        if (op.kind.startsWith('trades.')) checkDailyAlerts(before.trades, next.trades);
+        if (alerts && op.kind.startsWith('trades.')) checkDailyAlerts(before.trades, next.trades);
         void get().flush();
       }
 
@@ -786,6 +856,12 @@ export const useTrades = create<TradeState>()(
           set({ status: hasCopy() ? 'ready' : 'error', error: get().syncMessage });
           return;
         }
+        if (!(await signedInAs(userId))) {
+          if (get().ownerId !== userId) return;
+          set({ status: hasCopy() ? 'ready' : 'error', error: NOT_SIGNED_IN, syncState: 'offline', syncMessage: NOT_SIGNED_IN });
+          return;
+        }
+        if (get().ownerId !== userId) return;
 
         set({ syncState: 'syncing' });
         const firstDownload = get().lastSyncedAt === null;
@@ -898,10 +974,11 @@ export const useTrades = create<TradeState>()(
 
         loadSample: () => {
           const trades = sampleTrades().map((t) => ({ ...t, id: Crypto.randomUUID() }));
-          commit({ kind: 'trades.put', trades });
+          // Made-up trades set off no goal, limit or losing-streak alert (nor use up today's).
+          commit({ kind: 'trades.put', trades }, { alerts: false });
         },
 
-        deleteAll: () => commit({ kind: 'trades.deleteAll' }),
+        deleteAll: () => commit({ kind: 'trades.deleteAll', at: Date.now() }),
 
         saveJournal: (entry) => commit({ kind: 'journal.put', entry: { ...entry, plan: entry.plan.trim(), review: entry.review.trim() } }),
 
@@ -937,12 +1014,17 @@ export const useTrades = create<TradeState>()(
         trades: s.trades,
         journal: s.journal,
         settings: s.settings,
-        outbox: s.outbox,
+        outbox: compactOutbox(s.outbox, s.trades),
         rejected: s.rejected,
         alerts: s.alerts,
         lastSyncedAt: s.lastSyncedAt,
         syncMark: s.syncMark,
       }),
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<TradeState>;
+        const trades = saved.trades ?? current.trades;
+        return { ...current, ...saved, outbox: expandOutbox((saved.outbox as SavedOp[] | undefined) ?? current.outbox, trades) };
+      },
       onRehydrateStorage: () => (state) => {
         const trades = state?.trades ?? [];
         // Rebuild the list only when an older cached trade lacks a newer field, so an ordinary start
